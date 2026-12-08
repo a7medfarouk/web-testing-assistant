@@ -10,7 +10,7 @@ A human-in-the-loop assistant that helps a tester inspect a web page, design tes
 
 | Component | Folder | Role |
 |---|---|---|
-| Web interface | `frontend/` | Plain HTML/CSS/JS. The tester enters a URL and scope, then reviews the findings. |
+| Web interface | `frontend/` | Plain HTML/CSS/JS. The tester enters a URL and a testing goal, then reviews the findings. |
 | Backend | `backend/` | FastAPI on :8000. Serves the UI and forwards requests to the runner. Will orchestrate the model and enforce approvals. |
 | Runner | `runner/` | FastAPI on :8001. The only process that controls the browser (Playwright, Chromium). |
 | Local model | `ollama/` | Ollama serving `qwen2.5-coder:7b`. |
@@ -57,7 +57,7 @@ The backend talks to Ollama at `http://localhost:11434` by default (the Ollama a
 To try the inspector alone:
 
 ```bash
-uv run python runner/inspector.py https://example.com            # optional: "#css-scope", --headless
+uv run python runner/inspector.py https://example.com            # optional: --headless
 ```
 
 Reports are saved to `inspection_results/`.
@@ -100,7 +100,7 @@ Everything the assistant saves goes to `data/` (a mounted folder in Docker):
 | Area | State |
 |---|---|
 | Page inspection (elements, labels, attributes, locators) | Done |
-| Web UI (URL, scope, goal, findings table, filter, element selection) | Done |
+| Web UI (URL, goal, findings table, filter, element selection) | Done |
 | Docker setup (backend, runner, Ollama, model pull/warmup) | Done |
 | Saving inspections | Done |
 | Model call over the selected elements, with token and timing logs | Done |

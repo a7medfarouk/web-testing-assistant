@@ -2,7 +2,6 @@ const $ = (id) => document.getElementById(id);
 
 const form = $("inspect-form");
 const urlInput = $("url");
-const scopeInput = $("scope");
 const goalInput = $("goal");
 const button = $("inspect-btn");
 const statusEl = $("status");
@@ -142,8 +141,7 @@ function renderReport(data) {
   link.textContent = data.url;
   link.href = data.url;
   $("page-meta").textContent =
-    `HTTP ${data.http_status ?? "?"} · ${data.scan_seconds}s · ${data.browser}` +
-    (data.scope ? ` · scope: ${data.scope}` : "");
+    `HTTP ${data.http_status ?? "?"} · ${data.scan_seconds}s · ${data.browser}`;
   $("stat-total").textContent = data.element_count;
   $("stat-unique").textContent = unique;
   $("stat-weak").textContent = data.elements.length - unique;
@@ -224,7 +222,6 @@ form.addEventListener("submit", async (event) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         url: urlInput.value.trim(),
-        scope: scopeInput.value.trim() || null,
       }),
     });
     const data = await response.json();

@@ -19,15 +19,14 @@ HEADLESS = os.environ.get("RUNNER_HEADLESS", "").lower() in ("1", "true", "yes")
 
 class InspectRequest(BaseModel):
     url: str
-    scope: str | None = None
 
 
 # Plain `def` on purpose: Playwright's sync API cannot run inside `async def`.
 @app.post("/inspect")
 def inspect(req: InspectRequest):
     try:
-        return inspect_page(req.url, req.scope, headless=HEADLESS)
-    except ValueError as err:  # bad URL or scope not found
+        return inspect_page(req.url, headless=HEADLESS)
+    except ValueError as err:  # bad URL
         raise HTTPException(status_code=400, detail=str(err))
     except Exception as err:  # browser/navigation problems
         raise HTTPException(status_code=500, detail=f"Inspection failed: {err}")

@@ -8,7 +8,7 @@ A web assistant that helps a tester inspect a page. In Phase 1 the tester gives 
 
 | Component | Where | What it does |
 |---|---|---|
-| Web interface | `frontend/` | The tester enters a URL, an optional scope and a testing goal, ticks elements, and reads the findings and the model answer. |
+| Web interface | `frontend/` | The tester enters a URL and a testing goal, ticks elements, and reads the findings and the model answer. |
 | Backend | `backend/` | FastAPI app. Serves the interface, asks the runner to inspect, saves the result, and calls the model. |
 | Isolated runner | `runner/` | A separate FastAPI service. The only part that opens a browser (Playwright, Chromium) and visits the target page. |
 | Local model | Ollama, `qwen2.5-coder:7b` | Reads the selected elements and returns a short summary and one suggested next action. |
@@ -19,8 +19,8 @@ The backend never touches the target page. It only talks to the runner, the mode
 
 ## Data flow
 
-1. The tester enters a URL (and optionally a scope and a goal) and clicks **Inspect**.
-2. The backend sends the URL and scope to the runner (`POST /inspect`).
+1. The tester enters a URL (and optionally a goal) and clicks **Inspect**.
+2. The backend sends the URL to the runner (`POST /inspect`).
 3. The runner opens the page, finds the interactive elements, builds candidate locators, and checks each locator on the live page.
 4. The runner returns the findings. The backend saves them as `data/inspections/<host>_<time>.json` and returns them with an `inspection_id`.
 5. The interface shows the findings. The tester ticks elements and clicks **Ask the model**.
@@ -40,7 +40,7 @@ The report also has the page title, final URL, HTTP status, browser version, sca
 
 ## Validation
 
-- The URL must start with `http://` or `https://`. An invalid or missing scope selector returns an error.
+- The URL must start with `http://` or `https://`.
 - Locators are tested on the live page. Locators that match nothing are dropped. If no locator is unique, a position-based one is added and marked `stable: false`.
 - The model only receives elements from a saved inspection. Selected ids that do not exist are rejected.
 - The prompt tells the model to use only the given elements, not to invent locators or business rules, and to ask the tester when the goal is unclear.

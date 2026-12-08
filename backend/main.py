@@ -17,7 +17,6 @@ app = FastAPI(title="Web Testing Assistant")
 
 class InspectRequest(BaseModel):
     url: str
-    scope: str | None = None
 
 
 class SummarizeRequest(BaseModel):
@@ -32,7 +31,7 @@ def inspect(req: InspectRequest):
     try:
         response = httpx.post(
             f"{RUNNER_URL}/inspect",
-            json={"url": req.url, "scope": req.scope},
+            json={"url": req.url},
             timeout=120,
         )
     except httpx.ConnectError:

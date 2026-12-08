@@ -68,15 +68,9 @@ LOCATORS_EXPLANATION = {
 }
 
 # JavaScript that runs INSIDE the page. It only reads the page and returns plain data.
-# `scope` is an optional CSS selector that limits the scan to one part of the page.
 COLLECT_JS = r"""
-([scope, maxElements, textLimit]) => {
-  let root = document;
-  if (scope) {
-    try { root = document.querySelector(scope); }
-    catch (e) { return {error: 'invalid_scope'}; }
-    if (!root) return {error: 'scope_not_found'};
-  }
+([maxElements, textLimit]) => {
+  const root = document;
 
   const selector = [
     'a[href]', 'button', 'input', 'select', 'textarea', 'summary',
@@ -95,7 +89,7 @@ COLLECT_JS = r"""
   const norm = (s, n = textLimit) => (s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 
   // Collect matching elements in page order. Also looks inside open shadow roots
-  // (querySelectorAll cannot), and includes the scope element itself if it matches.
+  // (querySelectorAll cannot).
   const found = [];
   const visit = (node) => {
     if (node.nodeType === 1 && node.matches(selector)) found.push(node);
@@ -361,7 +355,7 @@ def safe_count(locator):
         return 0
 
 
-def inspect_page(url, scope=None, headless=False):
+def inspect_page(url, headless=False):
     """Open `url` in a (visible) browser and return the structured findings."""
     if not url.startswith(("http://", "https://")):
         raise ValueError("URL must start with http:// or https://")
@@ -377,15 +371,11 @@ def inspect_page(url, scope=None, headless=False):
             except PlaywrightTimeoutError:
                 pass
 
-            collected = page.evaluate(COLLECT_JS, [scope, MAX_ELEMENTS, TEXT_LIMIT])
-            if "error" in collected:
-                if collected["error"] == "invalid_scope":
-                    raise ValueError(f"Scope is not a valid CSS selector: {scope}")
-                raise ValueError(f"Scope selector not found on the page: {scope}")
+            collected = page.evaluate(COLLECT_JS, [MAX_ELEMENTS, TEXT_LIMIT])
 
             elements = []
-            # Numbered 1..n in page order for THIS scan only. A scan with another scope
-            # (or a later rescan) numbers its own elements again from 1.
+            # Numbered 1..n in page order for THIS scan only. A later rescan
+            # numbers its own elements again from 1.
             for i, el in enumerate(collected["elements"], start=1):
                 el["id"] = i
                 el["locators"] = build_locators(page, el)
@@ -398,7 +388,6 @@ def inspect_page(url, scope=None, headless=False):
                 "url": page.url,  # final URL, after any redirects
                 "requested_url": url,
                 "title": page.title(),
-                "scope": scope,
                 "scanned_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "http_status": status,
                 "browser": f"chromium {browser.version}",
@@ -406,7 +395,7 @@ def inspect_page(url, scope=None, headless=False):
                 "element_count": len(elements),
                 "truncated": collected["total"] > len(elements),
                 "warnings": scan_warnings(
-                    page, status, scope, collected["total"], elements
+                    page, status, collected["total"], elements
                 ),
                 "elements": elements,
             }
@@ -415,7 +404,7 @@ def inspect_page(url, scope=None, headless=False):
             browser.close()
 
 
-def scan_warnings(page, status, scope, total, elements):
+def scan_warnings(page, status, total, elements):
     """Things the tester should know about because they limit what was observed."""
     warnings = []
     if status is not None and status >= 400:
@@ -423,18 +412,14 @@ def scan_warnings(page, status, scope, total, elements):
             f"The page answered with HTTP {status}; it may be an error page."
         )
     iframes = len(page.frames) - 1
-    if iframes > 0 and not scope:
+    if iframes > 0:
         warnings.append(f"{iframes} iframe(s) on the page were NOT inspected.")
     if total > len(elements):
         warnings.append(
-            f"Only the first {len(elements)} of {total} elements are listed. "
-            "Narrow the scope to see the rest."
+            f"Only the first {len(elements)} of {total} elements are listed."
         )
     if not elements:
-        warnings.append(
-            "No interactive elements found"
-            + (" inside the given scope." if scope else ".")
-        )
+        warnings.append("No interactive elements found.")
     return warnings
 
 
@@ -452,14 +437,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("url")
     parser.add_argument(
-        "scope", nargs="?", help="optional CSS selector to limit the scan"
-    )
-    parser.add_argument(
         "--headless", action="store_true", help="do not show the browser"
     )
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # so emojis print on Windows
-    report = inspect_page(args.url, args.scope, args.headless)
+    report = inspect_page(args.url, args.headless)
     saved = save_report(report)
     print(f"{report['element_count']} elements from {report['url']}")
     for warning in report["warnings"]:
