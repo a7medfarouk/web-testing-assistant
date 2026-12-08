@@ -65,6 +65,19 @@
           <p id="model-usage" class="muted"></p>
         </section>
 
+        <section id="preview-card" class="card preview-card" hidden>
+          <div class="preview-head">
+            <h2>Page preview</h2>
+            <span class="muted">Click a box to select an element. Hover a row to find it on the page.</span>
+          </div>
+          <div id="shot-wrap" class="shot-wrap">
+            <div class="shot">
+              <img id="shot" alt="Screenshot of the inspected page">
+              <div id="shot-boxes"></div>
+            </div>
+          </div>
+        </section>
+
         <div class="card table-card">
           <div class="toolbar">
             <input id="filter" type="search" placeholder="Filter by tag, text, label or attribute">

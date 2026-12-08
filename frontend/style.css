@@ -265,6 +265,53 @@ td.state { white-space: nowrap; }
 }
 .chip.off { background: #fde4e1; color: var(--danger); }
 
+.preview-card { padding: 0; overflow: hidden; }
+.preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.preview-head h2 { margin: 0; }
+.preview-head .muted { font-size: 0.8rem; }
+.shot-wrap { max-height: 60vh; overflow: auto; background: var(--soft); }
+.shot { position: relative; margin-top: 14px; }
+.shot img { display: block; width: 100%; height: auto; }
+#shot-boxes { position: absolute; inset: 0; }
+.shot-box {
+  position: absolute;
+  padding: 0;
+  border: 1.5px solid rgba(47, 93, 140, 0.6);
+  border-radius: 3px;
+  background: rgba(47, 93, 140, 0.06);
+  cursor: pointer;
+}
+.shot-num {
+  position: absolute;
+  bottom: 100%;
+  left: -1.5px;
+  padding: 0 4px;
+  border-radius: 3px 3px 0 0;
+  background: rgba(47, 93, 140, 0.85);
+  color: #fff;
+  font: 600 10px/14px system-ui, sans-serif;
+}
+.shot-box.selected { border: 2px solid var(--accent); background: rgba(47, 93, 140, 0.22); }
+.shot-box.selected .shot-num { background: var(--accent); }
+.shot-box.hover, .shot-box:hover {
+  z-index: 2;
+  border: 2px solid #d9480f;
+  background: rgba(217, 72, 15, 0.12);
+  box-shadow: 0 0 0 3px rgba(217, 72, 15, 0.25);
+}
+.shot-box.hover .shot-num, .shot-box:hover .shot-num { background: #d9480f; }
+tbody tr.hover { background: #fff4e6; }
+tbody tr.flash { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: #ffd8a8; } }
+
 details.card summary { cursor: pointer; font-weight: 500; }
 pre {
   max-height: 400px;

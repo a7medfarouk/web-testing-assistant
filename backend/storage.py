@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 from datetime import datetime, timezone
@@ -11,24 +12,41 @@ MODEL_LOG = DATA_DIR / "model_calls.jsonl"
 
 
 def save_inspection(result):
-    """Save an inspection as a JSON file and return its id."""
+    """Save an inspection as a JSON file (and its screenshot as PNG). Returns its id."""
     INSPECTIONS_DIR.mkdir(parents=True, exist_ok=True)
     host = re.sub(r"[^A-Za-z0-9.-]+", "_", urlparse(result["url"]).netloc) or "page"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
     inspection_id = f"{host}_{stamp}"
+
+    png = result.pop("screenshot_png", None)
+    result["has_screenshot"] = png is not None
+    if png:
+        (INSPECTIONS_DIR / f"{inspection_id}.png").write_bytes(base64.b64decode(png))
+
     path = INSPECTIONS_DIR / f"{inspection_id}.json"
     path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
     return inspection_id
 
 
-def load_inspection(inspection_id):
-    """Return the saved inspection, or None if the id is unknown."""
+def _file(inspection_id, extension):
+    """Path of a saved inspection file, or None if the id is unsafe or unknown."""
     if Path(inspection_id).name != inspection_id or inspection_id.startswith("."):
         return None
-    path = INSPECTIONS_DIR / f"{inspection_id}.json"
-    if not path.is_file():
+    path = INSPECTIONS_DIR / f"{inspection_id}.{extension}"
+    return path if path.is_file() else None
+
+
+def load_inspection(inspection_id):
+    """Return the saved inspection, or None if the id is unknown."""
+    path = _file(inspection_id, "json")
+    if path is None:
         return None
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def screenshot_path(inspection_id):
+    """Path of the inspection's screenshot, or None if there is none."""
+    return _file(inspection_id, "png")
 
 
 def log_model_call(record):

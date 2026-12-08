@@ -5,12 +5,13 @@ Then open http://localhost:8000
 """
 import httpx
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend.config import FRONTEND_DIR, RUNNER_URL
 from backend.model_client import ModelError, ask_model
-from backend.storage import load_inspection, log_model_call, save_inspection
+from backend.storage import load_inspection, log_model_call, save_inspection, screenshot_path
 
 app = FastAPI(title="Web Testing Assistant")
 
@@ -45,6 +46,15 @@ def inspect(req: InspectRequest):
 
     result = response.json()
     return {"inspection_id": save_inspection(result), **result}
+
+
+@app.get("/api/inspections/{inspection_id}/screenshot")
+def screenshot(inspection_id: str):
+    """The page screenshot taken during the inspection."""
+    path = screenshot_path(inspection_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Screenshot not found.")
+    return FileResponse(path, media_type="image/png")
 
 
 @app.post("/api/summarize")

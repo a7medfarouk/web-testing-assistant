@@ -12,6 +12,7 @@ page (or verified against the live page, for locators). Nothing is guessed.
 """
 
 import argparse
+import base64
 import json
 import re
 import sys
@@ -27,6 +28,7 @@ from playwright.sync_api import sync_playwright
 MAX_ELEMENTS = 300  # cap per scan so huge pages stay fast and fit in a model prompt
 NETWORK_IDLE_MS = 5000  # best-effort wait so script-rendered pages (SPAs) can finish
 TEXT_LIMIT = 80  # text/labels are cut here; locators on cut text are skipped
+MAX_SCREENSHOT_HEIGHT = 6000  # px; very long pages are cut so the image stays small
 RESULTS_DIR = (
     Path(__file__).resolve().parent.parent / "inspection_results"
 )  # reports go here
@@ -179,6 +181,11 @@ COLLECT_JS = r"""
         enabled: !el.matches(':disabled') && el.getAttribute('aria-disabled') !== 'true',
         form: form ? (form.id || form.getAttribute('name') || 'form') : null,
         css_path: cssPath(el),
+        // position on the page (not the viewport), used to draw boxes on the screenshot
+        box: box.width > 0 && box.height > 0 ? {
+          x: Math.round(box.left + window.scrollX), y: Math.round(box.top + window.scrollY),
+          w: Math.round(box.width), h: Math.round(box.height),
+        } : null,
       };
       if (el.tagName === 'INPUT' && ['checkbox', 'radio'].includes(el.type)) {
         out.checked = el.checked;
@@ -382,6 +389,7 @@ def inspect_page(url, headless=False):
                 del el["css_path"]  # internal helper, already turned into a locator
                 elements.append(el)
 
+            screenshot, cut = take_screenshot(page)
             status = response.status if response else None
             result = {
                 "about_locators": LOCATORS_EXPLANATION,  # keep first: top of every report
@@ -398,10 +406,26 @@ def inspect_page(url, headless=False):
                     page, status, collected["total"], elements
                 ),
                 "elements": elements,
+                "screenshot_png": screenshot,  # base64; the backend saves it as a file
             }
+            if cut:
+                result["warnings"].append(
+                    f"The screenshot shows only the top {MAX_SCREENSHOT_HEIGHT}px of the page."
+                )
             return result
         finally:
             browser.close()
+
+
+def take_screenshot(page):
+    """Full-page PNG as base64, cut at MAX_SCREENSHOT_HEIGHT. Returns (png, was_cut)."""
+    page.evaluate("window.scrollTo(0, 0)")
+    width, height = page.evaluate(
+        "[document.documentElement.scrollWidth, document.documentElement.scrollHeight]"
+    )
+    clip = {"x": 0, "y": 0, "width": width, "height": min(height, MAX_SCREENSHOT_HEIGHT)}
+    png = page.screenshot(full_page=True, clip=clip)
+    return base64.b64encode(png).decode("ascii"), height > MAX_SCREENSHOT_HEIGHT
 
 
 def scan_warnings(page, status, total, elements):
@@ -442,6 +466,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # so emojis print on Windows
     report = inspect_page(args.url, args.headless)
+    report.pop("screenshot_png", None)  # keep the CLI report small
     saved = save_report(report)
     print(f"{report['element_count']} elements from {report['url']}")
     for warning in report["warnings"]:

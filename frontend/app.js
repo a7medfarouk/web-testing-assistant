@@ -14,6 +14,11 @@ const selectionCard = $("selection-card");
 
 const state = { data: null, selected: new Set() };
 const modelCard = $("model-card");
+const shotImg = $("shot");
+const shotLayer = $("shot-boxes");
+const boxes = new Map();
+const rowsById = new Map();
+let hoveredId = null;
 const askButton = $("ask-btn");
 
 function el(tag, className, text) {
@@ -85,8 +90,13 @@ function renderRows() {
   const rows = state.data.elements.filter((item) => matchesFilter(item, query));
 
   tbody.replaceChildren();
+  rowsById.clear();
   for (const item of rows) {
     const tr = el("tr");
+    rowsById.set(item.id, tr);
+    tr.classList.toggle("hover", item.id === hoveredId);
+    tr.addEventListener("mouseenter", () => setHover(item.id, true));
+    tr.addEventListener("mouseleave", () => setHover(null));
     tr.classList.toggle("selected", state.selected.has(item.id));
 
     const checkCell = el("td", "check");
@@ -129,6 +139,82 @@ function updateSelection(visibleRows) {
   selectAll.checked = visibleRows.length > 0 && visibleSelected === visibleRows.length;
   selectAll.indeterminate =
     visibleSelected > 0 && visibleSelected < visibleRows.length;
+
+  for (const [id, node] of boxes) node.classList.toggle("selected", state.selected.has(id));
+}
+
+function scrollWithin(container, node, topGap = 16) {
+  const c = container.getBoundingClientRect();
+  const n = node.getBoundingClientRect();
+  if (n.top < c.top + topGap) container.scrollTop -= c.top + topGap - n.top;
+  else if (n.bottom > c.bottom - 16) container.scrollTop += n.bottom - c.bottom + 16;
+}
+
+function setHover(id, fromTable = false) {
+  boxes.get(hoveredId)?.classList.remove("hover");
+  rowsById.get(hoveredId)?.classList.remove("hover");
+  hoveredId = id;
+  if (id === null) return;
+  const node = boxes.get(id);
+  node?.classList.add("hover");
+  rowsById.get(id)?.classList.add("hover");
+  if (fromTable && node) scrollWithin($("shot-wrap"), node);
+}
+
+function toggleFromPreview(id) {
+  if (state.selected.has(id)) state.selected.delete(id);
+  else state.selected.add(id);
+  if (!rowsById.has(id)) filterInput.value = "";
+  renderRows();
+  const tr = rowsById.get(id);
+  scrollWithin(document.querySelector(".table-wrap"), tr, 48);
+  tr.classList.remove("flash");
+  void tr.offsetWidth;
+  tr.classList.add("flash");
+}
+
+function describe(item) {
+  const name = item.label || item.text || item.attributes["aria-label"] ||
+    item.attributes.placeholder || item.attributes.name || "";
+  return `#${item.id} <${item.tag}>${name ? " " + name : ""}`;
+}
+
+function drawBoxes() {
+  const width = shotImg.naturalWidth;
+  const height = shotImg.naturalHeight;
+  shotLayer.replaceChildren();
+  boxes.clear();
+  for (const item of state.data.elements) {
+    const b = item.box;
+    if (!b || !item.visible || b.y >= height) continue;
+    const node = el("button", "shot-box");
+    node.type = "button";
+    node.title = describe(item);
+    node.style.left = `${(b.x / width) * 100}%`;
+    node.style.top = `${(b.y / height) * 100}%`;
+    node.style.width = `${(b.w / width) * 100}%`;
+    node.style.height = `${(Math.min(b.h, height - b.y) / height) * 100}%`;
+    node.append(el("span", "shot-num", String(item.id)));
+    node.addEventListener("click", () => toggleFromPreview(item.id));
+    node.addEventListener("mouseenter", () => setHover(item.id));
+    node.addEventListener("mouseleave", () => setHover(null));
+    node.classList.toggle("selected", state.selected.has(item.id));
+    shotLayer.append(node);
+    boxes.set(item.id, node);
+  }
+}
+
+function renderPreview(data) {
+  shotLayer.replaceChildren();
+  boxes.clear();
+  $("preview-card").hidden = !data.has_screenshot;
+  if (!data.has_screenshot) {
+    shotImg.removeAttribute("src");
+    return;
+  }
+  shotImg.onload = drawBoxes;
+  shotImg.src = `/api/inspections/${encodeURIComponent(data.inspection_id)}/screenshot`;
+  $("shot-wrap").scrollTop = 0;
 }
 
 function renderReport(data) {
@@ -156,7 +242,9 @@ function renderReport(data) {
   reportEl.hidden = false;
   selectionCard.hidden = false;
   modelCard.hidden = true;
+  hoveredId = null;
   renderRows();
+  renderPreview(data);
 }
 
 function showModelResult(answer, usage, isError) {
