@@ -1,5 +1,6 @@
 """Tests for the backend API. The runner and Ollama are replaced by fakes."""
 import base64
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -140,7 +141,9 @@ def test_save_version_text_and_json(client, plan_id):
     r = client.post(f"/api/plans/{plan_id}/versions", json={"kind": "tests", "content": "x = 1", "note": "n"})
     assert r.json()["version"] == 1 and r.json()["source"] == "tester" and r.json()["note"] == "n"
     r = client.post(f"/api/plans/{plan_id}/versions", json={"kind": "plan", "content": {"cases": [{"title": "A"}]}})
-    assert r.json()["content"].startswith("{\n  \"cases\"")  # stored as readable JSON
+    content = r.json()["content"]
+    assert content.startswith("{\n  \"goal\"")  # stored as readable JSON, in the full plan shape
+    assert json.loads(content)["cases"][0]["title"] == "A"
 
 
 def test_save_version_rejects_bad_input(client, plan_id):
@@ -170,3 +173,143 @@ def test_diff_and_restore(client, plan_id):
     assert restored["version"] == 3 and restored["content"] == "a\nb" and restored["source"] == "restore"
     assert client.post(f"/api/plans/{plan_id}/versions/tests/9/restore").status_code == 404
     assert client.post(f"/api/plans/{plan_id}/versions/readme/1/restore").status_code == 400
+
+
+# ---------- Step 2: test design and approval (G1) ----------
+
+from backend import plan_design  # noqa: E402
+
+MODEL_USAGE = {"model": "m", "model_digest": None, "prompt_tokens": 100, "output_tokens": 50, "response_time_s": 2.0}
+
+
+def model_reply(cases, questions=()):
+    return json.dumps({"questions": list(questions), "cases": cases})
+
+
+def case(element_id=1, basis="observed", check="visible"):
+    return {"title": "Email field is shown",
+            "steps": [{"action": "fill", "element_id": element_id, "value": "a@b.c"}],
+            "expected": [{"check": check, "element_id": element_id, "value": "", "basis": basis}]}
+
+
+@pytest.fixture
+def fake_model(monkeypatch):
+    """Replace the Ollama call. Set fake_model.replies to what the model should answer."""
+    class Fake:
+        replies = []
+        calls = []
+
+    def chat(messages, format=None, options=None):
+        Fake.calls.append(messages)
+        return Fake.replies.pop(0), dict(MODEL_USAGE)
+    monkeypatch.setattr(plan_design.model_client, "chat", chat)
+    return Fake
+
+
+def generate(client, plan_id, **body):
+    return client.post(f"/api/plans/{plan_id}/generate", json={"goal": "Check login", **body})
+
+
+def test_generate_saves_a_model_version_with_problems(client, plan_id, fake_model, isolated_data):
+    fake_model.replies = [model_reply([case()], questions=["What happens after login?"])]
+    r = generate(client, plan_id, requirements="Login needs an email")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["version"] == 1 and body["source"] == "model" and body["note"] == "Designed by the model"
+    saved = json.loads(body["content"])
+    assert saved["goal"] == "Check login" and saved["requirements"] == "Login needs an email"
+    assert saved["cases"][0]["id"] == "TC1"
+    assert body["summary"] == {"errors": 0, "to_confirm": 1, "warnings": 0, "can_approve": False}
+    assert body["usage"]["prompt_tokens"] == 100 and body["elements_used"] == 1
+
+    log = [json.loads(line) for line in (isolated_data / "model_calls.jsonl").read_text().splitlines()]
+    assert log[-1]["purpose"] == "plan_design" and log[-1]["version"] == 1
+    assert log[-1]["prompt_tokens"] == 100 and log[-1]["questions"] == 1
+
+
+def test_generate_flags_unknown_elements(client, plan_id, fake_model):
+    fake_model.replies = [model_reply([case(element_id=42)])]
+    body = generate(client, plan_id).json()
+    assert body["summary"]["errors"] >= 1 and body["summary"]["can_approve"] is False
+    assert any("#42" in p["message"] for p in body["problems"])
+
+
+def test_generate_checks_selected_elements_and_inspection(client, plan_id, fake_model):
+    assert generate(client, plan_id, element_ids=[99]).status_code == 400
+    assert client.post("/api/plans/999/generate", json={}).status_code == 404
+
+
+def test_generate_reports_model_errors(client, plan_id, fake_model, isolated_data):
+    fake_model.replies = ["not json", "still not json"]
+    r = generate(client, plan_id)
+    assert r.status_code == 502 and "readable JSON" in r.json()["detail"]
+    assert client.get(f"/api/plans/{plan_id}").json()["latest"]["plan"] is None  # nothing saved
+    log = [json.loads(line) for line in (isolated_data / "model_calls.jsonl").read_text().splitlines()]
+    assert log[-1]["attempts"] == 2 and "error" in log[-1]
+
+
+def test_refine_sends_answers_and_current_cases(client, plan_id, fake_model):
+    fake_model.replies = [model_reply([case()], questions=["What happens after login?"])]
+    first = json.loads(generate(client, plan_id).json()["content"])
+    first["clarifications"][0]["answer"] = "The dashboard opens"
+    fake_model.replies = [model_reply([case()])]
+    r = generate(client, plan_id, base=first)
+    assert r.json()["note"] == "Refined by the model" and r.json()["version"] == 2
+    prompt = fake_model.calls[-1][1]["content"]
+    assert "A: The dashboard opens" in prompt and "Current test cases" in prompt
+    refined = json.loads(r.json()["content"])
+    assert refined["clarifications"][0]["answer"] == "The dashboard opens"  # kept
+    assert r.json()["summary"]["can_approve"] is True
+
+
+def test_tester_save_is_validated_and_normalized(client, plan_id):
+    content = {"cases": [{"title": "T", "steps": [{"action": "click", "element_id": "1"}],
+                          "expected": [{"check": "page_text", "value": "Hi", "basis": "requirement"}]}]}
+    r = client.post(f"/api/plans/{plan_id}/versions", json={"kind": "plan", "content": content})
+    body = r.json()
+    assert body["source"] == "tester" and body["summary"]["can_approve"] is True
+    assert json.loads(body["content"])["cases"][0]["steps"][0]["element_id"] == 1
+    bad = client.post(f"/api/plans/{plan_id}/versions", json={"kind": "plan", "content": "not json"}).json()
+    assert bad["summary"]["errors"] == 1 and "not valid JSON" in bad["problems"][0]["message"]
+    # code versions don't get plan problems
+    assert "problems" not in client.post(f"/api/plans/{plan_id}/versions", json={"kind": "tests", "content": "x"}).json()
+
+
+def test_approve_is_blocked_until_the_plan_is_valid(client, plan_id, fake_model):
+    assert client.post(f"/api/plans/{plan_id}/approve", json={"version": 1}).status_code == 409  # no version yet
+
+    fake_model.replies = [model_reply([case(basis="assumption")])]
+    generate(client, plan_id)
+    r = client.post(f"/api/plans/{plan_id}/approve", json={"version": 1})
+    assert r.status_code == 409 and r.json()["detail"]["summary"]["to_confirm"] == 1
+
+    plan = json.loads(client.get(f"/api/plans/{plan_id}").json()["latest"]["plan"]["content"])
+    plan["cases"][0]["expected"][0]["confirmed"] = True
+    client.post(f"/api/plans/{plan_id}/versions", json={"kind": "plan", "content": plan})
+
+    assert client.post(f"/api/plans/{plan_id}/approve", json={"version": 1}).status_code == 409  # stale version
+    approved = client.post(f"/api/plans/{plan_id}/approve", json={"version": 2})
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved" and approved.json()["approved_version"] == 2
+
+
+def test_editing_an_approved_plan_goes_back_to_draft(client, plan_id, fake_model):
+    fake_model.replies = [model_reply([case()])]
+    generate(client, plan_id)
+    client.post(f"/api/plans/{plan_id}/approve", json={"version": 1})
+    plan = json.loads(client.get(f"/api/plans/{plan_id}").json()["latest"]["plan"]["content"])
+    plan["cases"][0]["title"] = "Renamed"
+    client.post(f"/api/plans/{plan_id}/versions", json={"kind": "plan", "content": plan})
+    body = client.get(f"/api/plans/{plan_id}").json()
+    assert body["status"] == "draft" and body["approved_version"] == 1
+    assert body["latest"]["plan"]["version"] == 2 and "summary" in body["latest"]["plan"]
+
+    restored = client.post(f"/api/plans/{plan_id}/versions/plan/1/restore").json()
+    assert restored["version"] == 3 and restored["summary"]["can_approve"] is True
+    assert client.get(f"/api/plans/{plan_id}").json()["status"] == "draft"
+
+
+def test_frontend_has_the_plan_tab(client):
+    page = client.get("/").text
+    assert 'data-stage="plan"' in page and 'id="stage-plan"' in page and "plan.js" in page
+    assert client.get("/plan.js").status_code == 200

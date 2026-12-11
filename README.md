@@ -2,7 +2,7 @@
 
 A human-in-the-loop assistant that helps a tester inspect a web page, design test cases, generate Playwright code, run approved tests and maintain them when the page changes. Built for the *Generative AI for Software Testing* course project.
 
-**Current status: Phase 1** (architecture and guided inspection). Page inspection and the web UI work. The model call, state storage and approval flow are still being built (see [Status](#status)).
+**Current status: Phase 2, step 2 of 8.** Phase 1 (architecture and guided inspection) is submitted. Phase 2 has storage (step 1) and collaborative test design with approval gate G1 (step 2). Code generation, execution and maintenance come next. See [Status](#status) and [`docs/checklist.md`](docs/checklist.md).
 
 ## Architecture
 
@@ -90,12 +90,23 @@ For each interactive element (links, buttons, inputs, selects, textareas, ARIA w
 
 Everything is observed on the page, nothing is guessed.
 
+## Designing tests (Plan screen)
+
+After an inspection, open **Plan** in the stage bar:
+
+1. Check the goal and add any requirements you know (e.g. "a wrong password shows an alert saying validation failed").
+2. **Design tests**: the local model suggests up to 6 cases using only the inspected elements, and asks questions where the expected behaviour isn't clear.
+3. Answer or dismiss the questions, edit the cases, and **Confirm** the model's assumptions (yellow). Use **Refine plan** to send your answers and edits back to the model, or **Save changes** to keep your edits.
+4. **Approve plan (G1)** once nothing is red or yellow. Every save is a new version, and editing an approved plan makes a new draft.
+
+Details: [`docs/phase2-step2-test-design.md`](docs/phase2-step2-test-design.md).
+
 ## Saved data
 
 Everything the assistant saves goes to `data/` (a mounted folder in Docker):
 
 - `data/inspections/<host>_<timestamp>.json`: every inspection, exactly as the runner returned it. The model only ever sees elements from these files.
-- `data/model_calls.jsonl`: one line per model call with the model, prompt and output tokens, and response time. Token counts come from Ollama.
+- `data/model_calls.jsonl`: one line per model call with the model, prompt and output tokens, and response time. Token counts come from Ollama. Test-design calls also record `purpose` (`plan_design` / `plan_refine`), the plan and version, and the number of attempts.
 - `data/inspections/<host>_<timestamp>.png`: the page screenshot taken during that inspection.
 - `data/assistant.db`: SQLite database, created on startup. Holds test plans, every version of the test cases and code (never overwritten, so versions can be compared and restored) and test runs. Not tracked in git. Details: [`docs/phase2-step1-storage.md`](docs/phase2-step1-storage.md).
 
@@ -115,18 +126,20 @@ uv run pytest      # runs tests/ with a temporary data folder; the real data/ is
 | Docker setup (backend, runner, Ollama, model pull/warmup) | Done |
 | Saving inspections | Done |
 | Model call over the selected elements, with token and timing logs | Done |
-| Design document (`architecture.md`) | Planned |
+| Design document (`architecture.md`) | Done |
 | Storage for plans, versions and runs (SQLite + API) | Done (Phase 2, step 1) |
-| Test plan, Playwright code, execution, maintenance, version UI | Phase 2 |
+| Collaborative test design: model-suggested cases, questions, editor, validation, approval G1 | Done (Phase 2, step 2) |
+| Playwright code, execution, maintenance, version UI | Phase 2, steps 3–6 |
 
 ## Project layout
 
 ```
-backend/    FastAPI app (main.py), config.py, model_client.py, storage.py (inspection files), db.py (SQLite)
-frontend/   index.html, style.css, app.js
+backend/    FastAPI app (main.py), config.py, model_client.py, storage.py (inspection files), db.py (SQLite),
+            plan_design.py (test case format, prompt, validation)
+frontend/   index.html, style.css, app.js (Inspect screen), plan.js (Plan screen)
 runner/     server.py (API), inspector.py (page inspection)
 ollama/     pull-model.sh, warmup.sh
 data/       saved inspections and the model usage log
-docs/       design documents
+docs/       design documents, one per Phase 2 step, and checklist.md (project progress)
 tests/      pytest tests for the backend
 ```

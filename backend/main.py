@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend import db
+from backend import db, plan_design
 from backend.config import FRONTEND_DIR, RUNNER_URL
 from backend.model_client import ModelError, ask_model
 from backend.storage import load_inspection, log_model_call, save_inspection, screenshot_path
@@ -39,6 +39,17 @@ class VersionRequest(BaseModel):
     kind: str
     content: str | dict | list
     note: str | None = None
+
+
+class GenerateRequest(BaseModel):
+    goal: str | None = None
+    requirements: str | None = None
+    element_ids: list[int] = []
+    base: dict | None = None  # the tester's current plan: given = refine it, none = new design
+
+
+class ApproveRequest(BaseModel):
+    version: int
 
 
 @app.post("/api/inspect")
@@ -129,22 +140,115 @@ def list_plans(inspection_id: str | None = None):
     return db.list_plans(inspection_id)
 
 
+def _plan_problems(plan, version):
+    """Validation of a stored plan version against the plan's saved inspection."""
+    if version is None:
+        return None
+    inspection = load_inspection(plan["inspection_id"])
+    if inspection is None:
+        problems = [{"level": "error", "case": None, "where": None,
+                     "message": "The plan's inspection file is missing."}]
+    else:
+        content, problems = plan_design.parse_plan_content(version["content"])
+        if content is not None:
+            problems = plan_design.validate_plan(content, inspection)
+    return {"problems": problems, "summary": plan_design.summarize(problems)}
+
+
+def _version_with_problems(plan, version):
+    """A saved version, plus its validation when it is a plan version."""
+    if version["kind"] != "plan":
+        return version
+    return {**version, **_plan_problems(plan, version)}
+
+
 @app.get("/api/plans/{plan_id}")
 def get_plan(plan_id: int):
-    """A plan with the latest version of each artifact (None where there is none yet)."""
+    """A plan with the latest version of each artifact (None where there is none yet).
+
+    The latest plan version also carries its validation problems.
+    """
     plan = _plan_or_404(plan_id)
-    return {**plan, "latest": {kind: db.latest_version(plan_id, kind) for kind in db.KINDS}}
+    latest = {kind: db.latest_version(plan_id, kind) for kind in db.KINDS}
+    if latest["plan"] is not None:
+        latest["plan"] = _version_with_problems(plan, latest["plan"])
+    return {**plan, "latest": latest}
 
 
 @app.post("/api/plans/{plan_id}/versions")
 def save_version(plan_id: int, req: VersionRequest):
-    """Save a new version of the test cases or the code, written by the tester."""
-    _plan_or_404(plan_id)
+    """Save a new version of the test cases or the code, written by the tester.
+
+    Plan versions are validated and come back with their problems. A new plan version
+    sends the plan back to draft.
+    """
+    plan = _plan_or_404(plan_id)
     _check_kind(req.kind)
     content = req.content
+    if req.kind == "plan" and isinstance(content, dict):
+        content = plan_design.normalize_plan(content)
     if not isinstance(content, str):
         content = json.dumps(content, indent=2, ensure_ascii=False)
-    return db.save_version(plan_id, req.kind, content, source="tester", note=req.note)
+    saved = db.save_version(plan_id, req.kind, content, source="tester", note=req.note)
+    return _version_with_problems(plan, saved)
+
+
+@app.post("/api/plans/{plan_id}/generate")
+def generate_plan(plan_id: int, req: GenerateRequest):
+    """Ask the model to design test cases, or to refine the tester's current plan.
+
+    The result is always saved as a new plan version (source 'model') with its problems,
+    even if it has errors, so the history shows exactly what the model suggested.
+    """
+    plan = _plan_or_404(plan_id)
+    inspection = load_inspection(plan["inspection_id"])
+    if inspection is None:
+        raise HTTPException(status_code=404, detail="Inspection not found.")
+
+    elements = inspection["elements"]
+    if req.element_ids:
+        elements = [e for e in elements if e["id"] in req.element_ids]
+        if not elements:
+            raise HTTPException(status_code=400, detail="None of the selected elements exist.")
+
+    base = plan_design.normalize_plan(req.base) if req.base else None
+    goal, requirements = (req.goal or "").strip(), (req.requirements or "").strip()
+    log = {"purpose": "plan_refine" if base else "plan_design", "plan_id": plan_id,
+           "inspection_id": plan["inspection_id"], "goal": goal, "elements_used": len(elements)}
+    try:
+        designed, usage = plan_design.generate(inspection, elements, goal, requirements, base)
+    except ModelError as err:
+        if getattr(err, "usage", None):
+            log_model_call({**log, **err.usage, "error": str(err)})
+        raise HTTPException(status_code=err.status_code, detail=str(err))
+
+    note = "Refined by the model" if base else "Designed by the model"
+    saved = db.save_version(plan_id, "plan", json.dumps(designed, indent=2, ensure_ascii=False),
+                            source="model", note=note)
+    if goal and goal != plan["goal"]:
+        db.set_plan_goal(plan_id, goal)
+    log_model_call({**log, "version": saved["version"], "cases": len(designed["cases"]),
+                    "questions": len(designed["clarifications"]), **usage})
+    return {**_version_with_problems(plan, saved), "usage": usage, "elements_used": len(elements)}
+
+
+@app.post("/api/plans/{plan_id}/approve")
+def approve_plan(plan_id: int, req: ApproveRequest):
+    """Gate G1: approve the newest plan version, only if it has no errors and nothing to confirm."""
+    plan = _plan_or_404(plan_id)
+    latest = db.latest_version(plan_id, "plan")
+    if latest is None:
+        raise HTTPException(status_code=409, detail="There is no plan version to approve yet.")
+    if latest["version"] != req.version:
+        raise HTTPException(status_code=409,
+                            detail=f"Version {req.version} is not the newest plan version ({latest['version']}).")
+    checked = _plan_problems(plan, latest)
+    if not checked["summary"]["can_approve"]:
+        raise HTTPException(status_code=409, detail={
+            "message": "The plan can't be approved yet: fix the errors and confirm or answer what is open.",
+            **checked,
+        })
+    return db.approve_plan(plan_id, req.version)
 
 
 @app.get("/api/plans/{plan_id}/versions")
@@ -157,13 +261,13 @@ def list_versions(plan_id: int, kind: str):
 
 @app.get("/api/plans/{plan_id}/versions/{kind}/{version}")
 def get_version(plan_id: int, kind: str, version: int):
-    """One version with its content."""
-    _plan_or_404(plan_id)
+    """One version with its content (and its problems, for plan versions)."""
+    plan = _plan_or_404(plan_id)
     _check_kind(kind)
     found = db.get_version(plan_id, kind, version)
     if found is None:
         raise HTTPException(status_code=404, detail="Version not found.")
-    return found
+    return _version_with_problems(plan, found)
 
 
 @app.get("/api/plans/{plan_id}/diff")
@@ -180,10 +284,10 @@ def diff(plan_id: int, kind: str, a: int, b: int):
 @app.post("/api/plans/{plan_id}/versions/{kind}/{version}/restore")
 def restore(plan_id: int, kind: str, version: int):
     """Save an earlier version again as the newest version."""
-    _plan_or_404(plan_id)
+    plan = _plan_or_404(plan_id)
     _check_kind(kind)
     try:
-        return db.restore_version(plan_id, kind, version)
+        return _version_with_problems(plan, db.restore_version(plan_id, kind, version))
     except LookupError as err:
         raise HTTPException(status_code=404, detail=str(err))
 

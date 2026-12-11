@@ -153,3 +153,50 @@ def test_database_constraints_block_bad_rows():
             conn.execute(
                 "INSERT INTO artifact_versions (plan_id, kind, version, content, source, created_at) "
                 "VALUES (?, 'plan', 1, 'x', 'tester', 'now')", (plan["id"],))
+
+
+# ---------- Step 2: approval (G1) and migration ----------
+
+def test_approve_plan_records_the_version():
+    plan = db.create_plan("insp")
+    with pytest.raises(LookupError):
+        db.approve_plan(plan["id"], 1)
+    db.save_version(plan["id"], "plan", "v1")
+    db.save_version(plan["id"], "plan", "v2")
+    with pytest.raises(LookupError):
+        db.approve_plan(plan["id"], 1)  # only the newest version
+    approved = db.approve_plan(plan["id"], 2)
+    assert approved["status"] == "approved" and approved["approved_version"] == 2
+
+
+def test_new_plan_version_resets_to_draft_but_code_versions_dont():
+    plan = db.create_plan("insp")
+    db.save_version(plan["id"], "plan", "v1")
+    db.approve_plan(plan["id"], 1)
+    db.save_version(plan["id"], "tests", "code")
+    assert db.get_plan(plan["id"])["status"] == "approved"
+    db.save_version(plan["id"], "plan", "v2")
+    after = db.get_plan(plan["id"])
+    assert after["status"] == "draft" and after["approved_version"] == 1
+
+
+def test_set_plan_goal():
+    plan = db.create_plan("insp", "old")
+    assert db.set_plan_goal(plan["id"], "new")["goal"] == "new"
+
+
+def test_init_db_adds_missing_columns_to_an_old_database(tmp_path, monkeypatch):
+    """A database made by Step 1 (no approved_version column) is upgraded on startup."""
+    path = tmp_path / "old.db"
+    monkeypatch.setattr(db, "DB_PATH", path)
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE plans (id INTEGER PRIMARY KEY, inspection_id TEXT NOT NULL, goal TEXT, "
+                 "status TEXT NOT NULL DEFAULT 'draft', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
+    conn.execute("INSERT INTO plans VALUES (1, 'insp', 'g', 'draft', 'now', 'now')")
+    conn.commit()
+    conn.close()
+
+    db.init_db()
+    db.init_db()  # running twice is fine
+    plan = db.get_plan(1)
+    assert plan["goal"] == "g" and plan["approved_version"] is None

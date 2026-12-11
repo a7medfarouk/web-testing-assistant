@@ -245,6 +245,33 @@ function renderReport(data) {
   hoveredId = null;
   renderRows();
   renderPreview(data);
+  enablePlanStage();
+}
+
+// ---------- stages (Inspect, Plan, ...) ----------
+
+const stageButtons = document.querySelectorAll(".stage[data-stage]");
+const stageViews = { inspect: $("stage-inspect"), plan: $("stage-plan") };
+
+function showStage(name) {
+  for (const btn of stageButtons) {
+    const active = btn.dataset.stage === name;
+    btn.classList.toggle("active", active);
+    if (active) btn.setAttribute("aria-current", "step");
+    else btn.removeAttribute("aria-current");
+  }
+  for (const [key, view] of Object.entries(stageViews)) view.hidden = key !== name;
+  if (name === "plan") openPlan(); // in plan.js
+}
+
+for (const btn of stageButtons) {
+  btn.addEventListener("click", () => showStage(btn.dataset.stage));
+}
+
+function enablePlanStage() {
+  const btn = document.querySelector('.stage[data-stage="plan"]');
+  btn.disabled = false;
+  btn.title = "Design test cases for this inspection";
 }
 
 function showModelResult(answer, usage, isError) {

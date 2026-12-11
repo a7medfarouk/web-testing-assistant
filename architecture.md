@@ -28,6 +28,13 @@ The backend never touches the target page. It only talks to the runner, the mode
 7. The backend loads the saved inspection, takes the selected elements from it, and sends them with the goal to Ollama.
 8. Ollama answers. The backend adds usage numbers (model, tokens, response time), writes them to `data/model_calls.jsonl`, and returns the answer to the interface.
 
+### Test design (Phase 2, Step 2)
+
+9. On the **Plan** screen the tester adds requirements and clicks **Design tests** (`POST /api/plans/{id}/generate`).
+10. The backend sends the saved elements, goal and requirements to Ollama with a JSON schema, so the reply is test cases and questions in a fixed shape. The reply is saved as a new plan version and checked against the saved inspection.
+11. The tester answers questions, edits cases and confirms assumptions. Each save is a new version, checked again. **Refine** sends the answers and the current cases back to the model.
+12. **Approve plan (G1)** (`POST /api/plans/{id}/approve`) is accepted only for the newest version, with no errors and nothing open. Any later change makes a new draft. Details: `docs/phase2-step2-test-design.md`.
+
 ## What the inspection contains
 
 For every interactive element (links, buttons, inputs, selects, textareas, elements with ARIA roles, open shadow DOM):
@@ -46,14 +53,15 @@ The report also has the page title, final URL, HTTP status, browser version, sca
 - The prompt tells the model to use only the given elements, not to invent locators or business rules, and to ask the tester when the goal is unclear.
 - Page content is data. The interface shows it with `textContent` (never as HTML), and the prompt tells the model to treat element text as data, not as instructions.
 - The model output is only shown to the tester. Nothing is executed in Phase 1.
+- **Test plans (Phase 2):** every plan version, from the model or the tester, is checked in plain code against the saved inspection: element ids must exist and have a unique locator, actions and checks come from fixed lists, each case needs steps and checkable expected results. Every expected result has a `basis` (`observed`, `requirement` or `assumption`). The model's guesses, its open questions and its assumed business rules must be confirmed, answered or dismissed by the tester before approval. Where the model claims a basis it can't have (a "requirement" when none was given, an "observed" alert), the backend turns it into an assumption.
 
 ## Approval points
 
 In Phase 1 the tester controls every step: nothing runs unless they click **Inspect** or **Ask the model**, and they choose which elements the model sees. The model cannot change the page or run anything.
 
-The diagram shows three approval gates that Phase 2 will add:
+The diagram shows three approval gates for Phase 2:
 
-- **G1:** the tester approves the test plan before code is generated.
+- **G1 (built in Step 2):** the tester approves a specific version of the test plan before code is generated. Approval is refused while the plan has errors, unanswered questions or unconfirmed assumptions, and any later edit sends the plan back to draft.
 - **G2:** the tester approves before generated tests are run.
 - **G3:** the tester approves before any repair to a test is applied.
 
@@ -72,6 +80,7 @@ Every inspection is saved, so later steps can refer to what was actually observe
 - **Hardware used for the demo:** _Ryzen 7735 hs CPU, NVIDIA 4060 RTX laptop GPU, 16 GB RAM._
 - **Model settings:** temperature 0.2, no streaming, request timeout 300 s.
 - **Measured per call:** prompt tokens and output tokens (counted by Ollama) and response time, saved in `data/model_calls.jsonl`. Response time covers the model request only, not browser time.
+- **Test design calls (Phase 2):** JSON-schema output, `num_ctx` 8192, one retry on unreadable JSON, at most 6 cases. Measured with `qwen2.5-coder:7b` on the Login Portal (4 elements): about 12–19 s per design or refine call, 650–1,050 prompt tokens, 300–350 output tokens (a 6-case reply took 45 s).
 - **Runner:** the scan stops at 300 elements, text and labels are cut at 80 characters, and the runner waits up to 5 s for the page to go idle. The backend waits up to 120 s for the runner.
 - **Not covered yet:** iframes are not inspected, and the model may ignore part of a very large prompt because of its context size.
 

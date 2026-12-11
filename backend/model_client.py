@@ -63,17 +63,23 @@ def model_digest():
     return None
 
 
-def ask_model(goal, page, elements):
-    """Send the selected elements to Ollama. Returns (answer, usage)."""
+def chat(messages, format=None, options=None, timeout=300):
+    """One chat request to Ollama. Returns (answer text, usage).
+
+    format: optional JSON schema; Ollama then only returns JSON in that shape.
+    options: extra Ollama options (num_ctx, ...). Temperature defaults to 0.2.
+    """
     body = {
         "model": OLLAMA_MODEL,
-        "messages": build_messages(goal, page, elements),
+        "messages": messages,
         "stream": False,
-        "options": {"temperature": 0.2},
+        "options": {"temperature": 0.2, **(options or {})},
     }
+    if format is not None:
+        body["format"] = format
     started = perf_counter()
     try:
-        response = httpx.post(f"{OLLAMA_URL}/api/chat", json=body, timeout=300)
+        response = httpx.post(f"{OLLAMA_URL}/api/chat", json=body, timeout=timeout)
     except httpx.ConnectError:
         raise ModelError(f"Ollama is not reachable at {OLLAMA_URL}.")
     except httpx.TimeoutException:
@@ -92,3 +98,8 @@ def ask_model(goal, page, elements):
         "response_time_s": round(seconds, 2),
     }
     return data["message"]["content"], usage
+
+
+def ask_model(goal, page, elements):
+    """Send the selected elements to Ollama. Returns (answer, usage)."""
+    return chat(build_messages(goal, page, elements))

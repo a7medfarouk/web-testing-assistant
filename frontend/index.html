@@ -11,8 +11,8 @@
     <div class="header-inner">
       <h1>Web Testing Assistant</h1>
       <nav class="stages" aria-label="Workflow stages">
-        <button type="button" class="stage active" aria-current="step">Inspect</button>
-        <button type="button" class="stage" disabled title="Coming next">Plan</button>
+        <button type="button" class="stage active" data-stage="inspect" aria-current="step">Inspect</button>
+        <button type="button" class="stage" data-stage="plan" disabled title="Inspect a page first">Plan</button>
         <button type="button" class="stage" disabled title="Coming next">Code</button>
         <button type="button" class="stage" disabled title="Coming next">Run</button>
         <button type="button" class="stage" disabled title="Coming next">Maintain</button>
@@ -20,7 +20,7 @@
     </div>
   </header>
 
-  <main>
+  <main id="stage-inspect">
     <aside>
       <form id="inspect-form" class="card">
         <h2><span class="num">1</span>Inspect a page</h2>
@@ -115,6 +115,71 @@
     </section>
   </main>
 
+  <main id="stage-plan" hidden>
+    <aside>
+      <section class="card">
+        <h2><span class="num">1</span>Design tests</h2>
+        <p id="plan-page" class="helper"></p>
+
+        <label for="plan-goal">Testing goal</label>
+        <textarea id="plan-goal" rows="3" placeholder="e.g. Check that login rejects a wrong password"></textarea>
+
+        <label for="plan-reqs">Requirements <span class="hint">optional</span></label>
+        <textarea id="plan-reqs" rows="4" placeholder="e.g. Wrong credentials show an alert saying validation failed"></textarea>
+
+        <p id="plan-elements" class="pill"></p>
+        <button id="design-btn" type="button" class="primary">Design tests</button>
+        <button id="refine-btn" type="button" class="secondary" hidden>Refine plan with my answers and edits</button>
+        <p id="plan-status" role="status"></p>
+      </section>
+
+      <section class="card">
+        <h2><span class="num">2</span>Approve the plan</h2>
+        <div id="plan-badge" class="plan-badge none">No plan yet</div>
+        <ul id="plan-summary" class="plan-summary" hidden></ul>
+        <button id="approve-btn" type="button" class="primary" disabled>Approve plan (G1)</button>
+        <p id="approve-hint" class="helper"></p>
+        <p id="plan-usage" class="usage" hidden></p>
+      </section>
+
+      <section id="plan-preview-card" class="card preview-card" hidden>
+        <div class="preview-head"><h2>Page</h2><span class="muted">Hover a step to find its element</span></div>
+        <div id="plan-shot-wrap" class="shot-wrap small">
+          <div class="shot">
+            <img id="plan-shot" alt="Screenshot of the inspected page">
+            <div id="plan-shot-boxes" class="shot-boxes"></div>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <section class="content">
+      <div id="plan-empty" class="card empty">
+        <h2>No test cases yet</h2>
+        <p class="muted">Write the goal and any requirements, then click <b>Design tests</b>. The assistant suggests cases using only the inspected elements, and asks when the expected behaviour isn't clear.</p>
+      </div>
+
+      <div id="plan-body" hidden>
+        <ul id="plan-problems" class="problems" hidden></ul>
+
+        <section id="questions-card" class="card questions" hidden>
+          <h2>Questions from the assistant</h2>
+          <p class="helper">Answer them, then click <b>Refine plan</b>. Dismiss a question if it doesn't matter for this plan.</p>
+          <div id="questions"></div>
+        </section>
+
+        <div id="cases"></div>
+
+        <div class="card plan-toolbar">
+          <button id="add-case" type="button" class="secondary">+ Add case</button>
+          <span id="dirty-note" class="muted" hidden>Unsaved changes. Save to check them.</span>
+          <button id="save-plan" type="button" class="primary" disabled>Save changes</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
   <script src="app.js"></script>
+  <script src="plan.js"></script>
 </body>
 </html>

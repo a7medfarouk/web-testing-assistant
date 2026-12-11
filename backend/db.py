@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS plans (
     inspection_id TEXT NOT NULL,
     goal          TEXT,
     status        TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved')),
+    approved_version INTEGER,
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL
 );
@@ -86,10 +87,18 @@ def _check(value, allowed, name):
         raise ValueError(f"{name} must be one of {', '.join(allowed)}")
 
 
+# Columns added after Step 1. init_db adds them to databases created before.
+MIGRATIONS = (("plans", "approved_version", "INTEGER"),)
+
+
 def init_db():
-    """Create the tables if they don't exist yet."""
+    """Create the tables if they don't exist yet, and add any missing newer columns."""
     with _connect() as conn:
         conn.executescript(SCHEMA)
+        for table, column, sql_type in MIGRATIONS:
+            columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+            if column not in columns:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
 
 
 # ---------- plans ----------
@@ -135,10 +144,37 @@ def set_plan_status(plan_id, status):
     return get_plan(plan_id)
 
 
+def set_plan_goal(plan_id, goal):
+    """Update the plan's goal (shown in plan lists). Returns the plan."""
+    with _connect() as conn:
+        conn.execute("UPDATE plans SET goal = ?, updated_at = ? WHERE id = ?", (goal, _now(), plan_id))
+    return get_plan(plan_id)
+
+
+def approve_plan(plan_id, version):
+    """Gate G1: mark one plan version as approved. Returns the plan.
+
+    Only the newest plan version can be approved; the caller checks the plan is valid.
+    """
+    latest = latest_version(plan_id, "plan")
+    if latest is None or latest["version"] != version:
+        raise LookupError("Only the newest plan version can be approved.")
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE plans SET status = 'approved', approved_version = ?, updated_at = ? WHERE id = ?",
+            (version, _now(), plan_id),
+        )
+    return get_plan(plan_id)
+
+
 # ---------- versions ----------
 
 def save_version(plan_id, kind, content, source="tester", note=None):
-    """Add a new version of one artifact of a plan and return it."""
+    """Add a new version of one artifact of a plan and return it.
+
+    A new version of the test cases sends the plan back to draft: the tester has to
+    approve again. approved_version keeps the last approved version for reference.
+    """
     _check(kind, KINDS, "kind")
     _check(source, SOURCES, "source")
     if get_plan(plan_id) is None:
@@ -156,7 +192,10 @@ def save_version(plan_id, kind, content, source="tester", note=None):
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (plan_id, kind, version, content, note, source, now),
         )
-        conn.execute("UPDATE plans SET updated_at = ? WHERE id = ?", (now, plan_id))
+        if kind == "plan":
+            conn.execute("UPDATE plans SET status = 'draft', updated_at = ? WHERE id = ?", (now, plan_id))
+        else:
+            conn.execute("UPDATE plans SET updated_at = ? WHERE id = ?", (now, plan_id))
     return get_version(plan_id, kind, version)
 
 
