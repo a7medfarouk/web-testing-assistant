@@ -1,0 +1,155 @@
+"""Tests for backend/db.py (plans, versions, diff, restore, runs)."""
+import sqlite3
+
+import pytest
+
+from backend import db
+
+
+def test_tables_are_created():
+    with db._connect() as conn:
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"plans", "artifact_versions", "runs", "run_results"} <= names
+
+
+def test_init_db_can_run_twice():
+    db.init_db()
+    db.init_db()
+
+
+def test_create_and_get_plan():
+    plan = db.create_plan("site_1", "Check login")
+    assert plan["inspection_id"] == "site_1"
+    assert plan["goal"] == "Check login"
+    assert plan["status"] == "draft"
+    assert db.get_plan(plan["id"]) == plan
+    assert db.get_plan(999) is None
+
+
+def test_list_plans_newest_first_and_filtered():
+    a = db.create_plan("site_1")
+    b = db.create_plan("site_2")
+    c = db.create_plan("site_1")
+    assert [p["id"] for p in db.list_plans()] == [c["id"], b["id"], a["id"]]
+    assert [p["id"] for p in db.list_plans("site_1")] == [c["id"], a["id"]]
+    assert db.list_plans("unknown") == []
+
+
+def test_set_plan_status():
+    plan = db.create_plan("site_1")
+    assert db.set_plan_status(plan["id"], "approved")["status"] == "approved"
+    assert db.set_plan_status(plan["id"], "draft")["status"] == "draft"
+    with pytest.raises(ValueError):
+        db.set_plan_status(plan["id"], "done")
+
+
+def test_versions_are_numbered_per_kind():
+    plan = db.create_plan("site_1")
+    p1 = db.save_version(plan["id"], "plan", '{"cases": []}', source="model", note="first")
+    p2 = db.save_version(plan["id"], "plan", '{"cases": [1]}')
+    t1 = db.save_version(plan["id"], "tests", "def test_a(): pass")
+    assert (p1["version"], p2["version"], t1["version"]) == (1, 2, 1)
+    assert p1["source"] == "model" and p1["note"] == "first"
+    assert p2["source"] == "tester"
+    assert db.latest_version(plan["id"], "plan")["content"] == '{"cases": [1]}'
+    assert db.latest_version(plan["id"], "page_object") is None
+
+
+def test_versions_are_separate_per_plan():
+    a = db.create_plan("site_1")
+    b = db.create_plan("site_1")
+    db.save_version(a["id"], "plan", "a1")
+    assert db.save_version(b["id"], "plan", "b1")["version"] == 1
+
+
+def test_list_versions_has_no_content():
+    plan = db.create_plan("site_1")
+    db.save_version(plan["id"], "plan", "one", note="n1")
+    db.save_version(plan["id"], "plan", "two")
+    history = db.list_versions(plan["id"], "plan")
+    assert [v["version"] for v in history] == [1, 2]
+    assert "content" not in history[0]
+    assert history[0]["note"] == "n1"
+
+
+def test_save_version_rejects_bad_input():
+    plan = db.create_plan("site_1")
+    with pytest.raises(ValueError):
+        db.save_version(plan["id"], "readme", "x")
+    with pytest.raises(ValueError):
+        db.save_version(plan["id"], "plan", "x", source="someone")
+    with pytest.raises(LookupError):
+        db.save_version(999, "plan", "x")
+
+
+def test_restore_adds_a_new_version():
+    plan = db.create_plan("site_1")
+    db.save_version(plan["id"], "plan", "original")
+    db.save_version(plan["id"], "plan", "edited")
+    restored = db.restore_version(plan["id"], "plan", 1)
+    assert restored["version"] == 3
+    assert restored["content"] == "original"
+    assert restored["source"] == "restore"
+    assert restored["note"] == "Restored from version 1"
+    assert db.get_version(plan["id"], "plan", 2)["content"] == "edited"  # nothing lost
+    with pytest.raises(LookupError):
+        db.restore_version(plan["id"], "plan", 9)
+
+
+def test_diff_versions():
+    plan = db.create_plan("site_1")
+    db.save_version(plan["id"], "tests", "line a\nline b\n")
+    db.save_version(plan["id"], "tests", "line a\nline c\n")
+    diff = db.diff_versions(plan["id"], "tests", 1, 2)
+    assert "--- tests v1" in diff and "+++ tests v2" in diff
+    assert "-line b" in diff and "+line c" in diff
+    assert db.diff_versions(plan["id"], "tests", 1, 1) == ""
+    with pytest.raises(LookupError):
+        db.diff_versions(plan["id"], "tests", 1, 5)
+
+
+def test_runs_and_results():
+    plan = db.create_plan("site_1")
+    db.save_version(plan["id"], "page_object", "class LoginPage: ...")
+    db.save_version(plan["id"], "tests", "def test_login(): ...")
+    run = db.create_run(plan["id"], 1, 1)
+    assert run["status"] == "approved" and run["approved_at"] and run["results"] == []
+    db.add_run_result(run["id"], "test_login", "failed", 1.5, "AssertionError", "shot.png")
+    db.add_run_result(run["id"], "test_logout", "passed", 0.8)
+    results = db.get_run(run["id"])["results"]
+    assert [r["test_name"] for r in results] == ["test_login", "test_logout"]
+    assert results[0] == {
+        "test_name": "test_login", "outcome": "failed", "duration_s": 1.5,
+        "message": "AssertionError", "screenshot": "shot.png",
+    }
+    assert db.get_run(999) is None
+
+
+def test_runs_reject_bad_input():
+    plan = db.create_plan("site_1")
+    with pytest.raises(LookupError):
+        db.create_run(plan["id"], 1, 1)  # no code versions yet
+    with pytest.raises(LookupError):
+        db.create_run(999, 1, 1)
+    db.save_version(plan["id"], "page_object", "po")
+    db.save_version(plan["id"], "tests", "t")
+    run = db.create_run(plan["id"], 1, 1)
+    with pytest.raises(ValueError):
+        db.add_run_result(run["id"], "t", "maybe")
+    with pytest.raises(LookupError):
+        db.add_run_result(999, "t", "passed")
+
+
+def test_database_constraints_block_bad_rows():
+    """Even direct SQL can't store an unknown kind or a duplicate version."""
+    plan = db.create_plan("site_1")
+    db.save_version(plan["id"], "plan", "x")
+    with db._connect() as conn:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO artifact_versions (plan_id, kind, version, content, source, created_at) "
+                "VALUES (?, 'readme', 1, 'x', 'tester', 'now')", (plan["id"],))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO artifact_versions (plan_id, kind, version, content, source, created_at) "
+                "VALUES (?, 'plan', 1, 'x', 'tester', 'now')", (plan["id"],))

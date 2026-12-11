@@ -14,7 +14,7 @@ A human-in-the-loop assistant that helps a tester inspect a web page, design tes
 | Backend | `backend/` | FastAPI on :8000. Serves the UI and forwards requests to the runner. Will orchestrate the model and enforce approvals. |
 | Runner | `runner/` | FastAPI on :8001. The only process that controls the browser (Playwright, Chromium). |
 | Local model | `ollama/` | Ollama serving `qwen2.5-coder:7b`. |
-| State storage | `data/` | Planned: SQLite and JSON for inspections, test cases and versions. |
+| State storage | `data/` | JSON files for inspections, SQLite (`data/assistant.db`) for test plans, versions of the test cases and code, and test runs. |
 
 Page content is treated as data, never as instructions. The UI renders it with `textContent` only.
 
@@ -75,6 +75,8 @@ Copy `.env.example` to `.env` to override the defaults.
 | `RUNNER_URL` | `http://localhost:8001` | Where the backend finds the runner (set by Docker) |
 | `OLLAMA_URL` | `http://localhost:11434` | Where the backend finds Ollama (set by Docker) |
 | `RUNNER_HEADLESS` | unset | `true` runs Chromium without a window (set by Docker) |
+| `DATA_DIR` | `data/` | Folder for inspections, the model log and the database |
+| `DB_PATH` | `data/assistant.db` | SQLite database file (point it outside OneDrive if syncing locks it) |
 
 No API keys are used. The model runs locally.
 
@@ -94,6 +96,15 @@ Everything the assistant saves goes to `data/` (a mounted folder in Docker):
 
 - `data/inspections/<host>_<timestamp>.json`: every inspection, exactly as the runner returned it. The model only ever sees elements from these files.
 - `data/model_calls.jsonl`: one line per model call with the model, prompt and output tokens, and response time. Token counts come from Ollama.
+- `data/inspections/<host>_<timestamp>.png`: the page screenshot taken during that inspection.
+- `data/assistant.db`: SQLite database, created on startup. Holds test plans, every version of the test cases and code (never overwritten, so versions can be compared and restored) and test runs. Not tracked in git. Details: [`docs/phase2-step1-storage.md`](docs/phase2-step1-storage.md).
+
+## Tests
+
+```bash
+uv sync            # once, installs pytest (dev dependency)
+uv run pytest      # runs tests/ with a temporary data folder; the real data/ is not touched
+```
 
 ## Status
 
@@ -105,15 +116,17 @@ Everything the assistant saves goes to `data/` (a mounted folder in Docker):
 | Saving inspections | Done |
 | Model call over the selected elements, with token and timing logs | Done |
 | Design document (`architecture.md`) | Planned |
-| Test plan, Playwright code, execution, maintenance, versioning | Phase 2 |
+| Storage for plans, versions and runs (SQLite + API) | Done (Phase 2, step 1) |
+| Test plan, Playwright code, execution, maintenance, version UI | Phase 2 |
 
 ## Project layout
 
 ```
-backend/    FastAPI app (main.py), config.py, model_client.py, storage.py
+backend/    FastAPI app (main.py), config.py, model_client.py, storage.py (inspection files), db.py (SQLite)
 frontend/   index.html, style.css, app.js
 runner/     server.py (API), inspector.py (page inspection)
 ollama/     pull-model.sh, warmup.sh
 data/       saved inspections and the model usage log
 docs/       design documents
+tests/      pytest tests for the backend
 ```

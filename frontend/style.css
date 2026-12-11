@@ -25,10 +25,26 @@ header {
   border-bottom: 1px solid var(--border);
 }
 .header-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 32px;
   max-width: 1400px;
   margin: 0 auto;
-  padding: 16px 24px;
+  padding: 12px 24px;
 }
+.stages { display: flex; gap: 4px; }
+.stage {
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 500;
+}
+.stage.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.stage:disabled { color: #b4bcc8; cursor: not-allowed; }
 h1 { margin: 0; font-size: 1.1rem; font-weight: 650; line-height: 1.2; }
 
 h2 {

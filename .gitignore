@@ -224,3 +224,6 @@ __marimo__/
 
 
 inspection_results
+
+# Phase 2 database (created automatically)
+data/assistant.db*

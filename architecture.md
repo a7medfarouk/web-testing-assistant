@@ -12,7 +12,7 @@ A web assistant that helps a tester inspect a page. In Phase 1 the tester gives 
 | Backend | `backend/` | FastAPI app. Serves the interface, asks the runner to inspect, saves the result, and calls the model. |
 | Isolated runner | `runner/` | A separate FastAPI service. The only part that opens a browser (Playwright, Chromium) and visits the target page. |
 | Local model | Ollama, `qwen2.5-coder:7b` | Reads the selected elements and returns a short summary and one suggested next action. |
-| State storage | `data/` | JSON files: one per inspection, plus a log of model calls. |
+| State storage | `data/` | JSON files: one per inspection (plus its screenshot), and a log of model calls. SQLite (`data/assistant.db`): test plans, versions of the test cases and code, and test runs. |
 | Target website | any `http(s)` page | The page being tested. Only the runner talks to it. |
 
 The backend never touches the target page. It only talks to the runner, the model and the storage.
@@ -64,7 +64,7 @@ Every inspection is saved, so later steps can refer to what was actually observe
 - **Test design and code generation:** tests will use the element ids and the unique, stable locators from the saved inspection. Locators will be checked against it before anything runs.
 - **Execution:** the runner will run approved tests in its own process, with the page as the only target.
 - **Maintenance:** a rescan will be compared with the saved inspection to find changed or missing locators and propose repairs, which the tester approves (G3).
-- **Storage:** the diagram lists SQLite and JSON. Phase 1 uses JSON files only. SQLite is planned for test cases and versions.
+- **Storage:** inspections stay as JSON files. Phase 2 adds SQLite (`backend/db.py`) with four tables: `plans`, `artifact_versions` (every version of the test plan, page object and tests, never overwritten), `runs` and `run_results`. Restoring a version saves it again as the newest version, so history is never lost. See `docs/phase2-step1-storage.md`.
 
 ## Resources and limits
 

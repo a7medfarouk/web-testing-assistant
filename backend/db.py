@@ -1,0 +1,264 @@
+"""SQLite storage for test plans, versions of the test cases and code, and test runs.
+
+Inspections stay as JSON files (see storage.py). Everything created from them in
+Phase 2 is stored here. Versions are never overwritten: saving or restoring always
+adds a new version, so any two versions can be compared later.
+"""
+import difflib
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+from backend.config import DB_PATH
+
+KINDS = ("plan", "page_object", "tests")
+SOURCES = ("model", "tester", "restore", "repair")
+PLAN_STATUSES = ("draft", "approved")
+RUN_STATUSES = ("approved", "running", "finished", "error")
+OUTCOMES = ("passed", "failed", "error", "skipped")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS plans (
+    id            INTEGER PRIMARY KEY,
+    inspection_id TEXT NOT NULL,
+    goal          TEXT,
+    status        TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved')),
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS artifact_versions (
+    id         INTEGER PRIMARY KEY,
+    plan_id    INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL CHECK (kind IN ('plan', 'page_object', 'tests')),
+    version    INTEGER NOT NULL,
+    content    TEXT NOT NULL,
+    note       TEXT,
+    source     TEXT NOT NULL CHECK (source IN ('model', 'tester', 'restore', 'repair')),
+    created_at TEXT NOT NULL,
+    UNIQUE (plan_id, kind, version)
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    id                  INTEGER PRIMARY KEY,
+    plan_id             INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    page_object_version INTEGER NOT NULL,
+    tests_version       INTEGER NOT NULL,
+    status              TEXT NOT NULL CHECK (status IN ('approved', 'running', 'finished', 'error')),
+    approved_at         TEXT NOT NULL,
+    started_at          TEXT,
+    finished_at         TEXT,
+    duration_s          REAL
+);
+
+CREATE TABLE IF NOT EXISTS run_results (
+    id         INTEGER PRIMARY KEY,
+    run_id     INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    test_name  TEXT NOT NULL,
+    outcome    TEXT NOT NULL CHECK (outcome IN ('passed', 'failed', 'error', 'skipped')),
+    duration_s REAL,
+    message    TEXT,
+    screenshot TEXT
+);
+"""
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+@contextmanager
+def _connect():
+    """Open the database, commit on success, always close."""
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _check(value, allowed, name):
+    if value not in allowed:
+        raise ValueError(f"{name} must be one of {', '.join(allowed)}")
+
+
+def init_db():
+    """Create the tables if they don't exist yet."""
+    with _connect() as conn:
+        conn.executescript(SCHEMA)
+
+
+# ---------- plans ----------
+
+def create_plan(inspection_id, goal=None):
+    """Create a draft plan and return it."""
+    now = _now()
+    with _connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO plans (inspection_id, goal, status, created_at, updated_at) "
+            "VALUES (?, ?, 'draft', ?, ?)",
+            (inspection_id, goal, now, now),
+        )
+        plan_id = cur.lastrowid
+    return get_plan(plan_id)
+
+
+def get_plan(plan_id):
+    """Return the plan as a dict, or None if it doesn't exist."""
+    with _connect() as conn:
+        row = conn.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_plans(inspection_id=None):
+    """All plans, newest first, optionally only those for one inspection."""
+    query, args = "SELECT * FROM plans", ()
+    if inspection_id is not None:
+        query, args = query + " WHERE inspection_id = ?", (inspection_id,)
+    with _connect() as conn:
+        rows = conn.execute(query + " ORDER BY id DESC", args).fetchall()
+    return [dict(r) for r in rows]
+
+
+def set_plan_status(plan_id, status):
+    """Set the plan to 'draft' or 'approved'. Returns the plan, or None if unknown."""
+    _check(status, PLAN_STATUSES, "status")
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE plans SET status = ?, updated_at = ? WHERE id = ?",
+            (status, _now(), plan_id),
+        )
+    return get_plan(plan_id)
+
+
+# ---------- versions ----------
+
+def save_version(plan_id, kind, content, source="tester", note=None):
+    """Add a new version of one artifact of a plan and return it."""
+    _check(kind, KINDS, "kind")
+    _check(source, SOURCES, "source")
+    if get_plan(plan_id) is None:
+        raise LookupError("Plan not found.")
+    now = _now()
+    with _connect() as conn:
+        latest = conn.execute(
+            "SELECT MAX(version) FROM artifact_versions WHERE plan_id = ? AND kind = ?",
+            (plan_id, kind),
+        ).fetchone()[0]
+        version = (latest or 0) + 1
+        conn.execute(
+            "INSERT INTO artifact_versions "
+            "(plan_id, kind, version, content, note, source, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (plan_id, kind, version, content, note, source, now),
+        )
+        conn.execute("UPDATE plans SET updated_at = ? WHERE id = ?", (now, plan_id))
+    return get_version(plan_id, kind, version)
+
+
+def get_version(plan_id, kind, version):
+    """One version with its content, or None if it doesn't exist."""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM artifact_versions WHERE plan_id = ? AND kind = ? AND version = ?",
+            (plan_id, kind, version),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def latest_version(plan_id, kind):
+    """The newest version of one artifact, or None if there is none yet."""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM artifact_versions WHERE plan_id = ? AND kind = ? "
+            "ORDER BY version DESC LIMIT 1",
+            (plan_id, kind),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_versions(plan_id, kind):
+    """Version history of one artifact, oldest first, without the content."""
+    _check(kind, KINDS, "kind")
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT version, note, source, created_at FROM artifact_versions "
+            "WHERE plan_id = ? AND kind = ? ORDER BY version",
+            (plan_id, kind),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def restore_version(plan_id, kind, version):
+    """Save an old version again as the newest version. Returns the new version."""
+    old = get_version(plan_id, kind, version)
+    if old is None:
+        raise LookupError("Version not found.")
+    return save_version(
+        plan_id, kind, old["content"], source="restore", note=f"Restored from version {version}"
+    )
+
+
+def diff_versions(plan_id, kind, a, b):
+    """Unified text diff from version a to version b."""
+    old, new = get_version(plan_id, kind, a), get_version(plan_id, kind, b)
+    if old is None or new is None:
+        raise LookupError("Version not found.")
+    lines = difflib.unified_diff(
+        old["content"].splitlines(),
+        new["content"].splitlines(),
+        fromfile=f"{kind} v{a}",
+        tofile=f"{kind} v{b}",
+        lineterm="",
+    )
+    return "\n".join(lines)
+
+
+# ---------- runs ----------
+
+def create_run(plan_id, page_object_version, tests_version):
+    """Record an approved run of specific code versions. Returns the run."""
+    if get_plan(plan_id) is None:
+        raise LookupError("Plan not found.")
+    for kind, version in (("page_object", page_object_version), ("tests", tests_version)):
+        if get_version(plan_id, kind, version) is None:
+            raise LookupError(f"{kind} version {version} not found.")
+    with _connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO runs (plan_id, page_object_version, tests_version, status, approved_at) "
+            "VALUES (?, ?, ?, 'approved', ?)",
+            (plan_id, page_object_version, tests_version, _now()),
+        )
+        run_id = cur.lastrowid
+    return get_run(run_id)
+
+
+def add_run_result(run_id, test_name, outcome, duration_s=None, message=None, screenshot=None):
+    """Store the result of one test in a run."""
+    _check(outcome, OUTCOMES, "outcome")
+    if get_run(run_id) is None:
+        raise LookupError("Run not found.")
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO run_results (run_id, test_name, outcome, duration_s, message, screenshot) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (run_id, test_name, outcome, duration_s, message, screenshot),
+        )
+
+
+def get_run(run_id):
+    """The run with its results, or None if it doesn't exist."""
+    with _connect() as conn:
+        row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None:
+            return None
+        results = conn.execute(
+            "SELECT test_name, outcome, duration_s, message, screenshot "
+            "FROM run_results WHERE run_id = ? ORDER BY id",
+            (run_id,),
+        ).fetchall()
+    return {**dict(row), "results": [dict(r) for r in results]}
