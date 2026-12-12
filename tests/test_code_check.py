@@ -240,3 +240,26 @@ def test_page_text_and_element_text():
 def test_unchecked_page_object_stops_test_checks():
     result = run(page_object="def broken(:\n")
     assert any("can't be checked until the page object is fixed" in m for m in errors(result))
+
+
+@pytest.mark.parametrize("extra, text", [
+    ("@pytest.fixture(autouse=True)\ndef _limit_to_target():\n    yield", "Decorators aren't allowed"),
+    ("def pytest_generate_tests(metafunc):\n    pass", "'pytest_generate_tests' isn't allowed"),
+    ("class TestMore:\n    pass", "'TestMore' isn't allowed"),
+])
+def test_fixtures_hooks_and_classes_are_errors(extra, text):
+    assert any(text in m for m in errors(run(make_tests(TC1, TC2, extra))))
+
+
+def test_intent_errors_carry_the_exact_line_to_write():
+    result = run(make_tests(TC1.replace('"validation failed"', '"failed"')
+                           .replace('    login_portal.click_login_button()\n', ''), TC2))
+    hints = {p["message"].split(" (")[0]: p.get("hint") for p in result["problems"] if p["level"] == "error"}
+    assert hints["Step 3"] == "login_portal.click_login_button()"
+    assert hints["Expected result 1"] == 'assert "validation failed" in login_portal.wait_for_alert()'
+
+
+def test_fix_message_includes_the_hints():
+    message = codegen.fix_message([{"file": "tests", "line": 13, "message": "Expected result 2 is not asserted.",
+                                    "hint": 'expect(po.x).to_have_value("")'}])
+    assert 'Write exactly: expect(po.x).to_have_value("")' in message

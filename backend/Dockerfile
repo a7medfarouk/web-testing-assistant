@@ -12,9 +12,9 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 
 # Dependencies first so code edits don't invalidate this layer.
-# The backend never drives a browser, so skip playwright.
+# The backend never drives a browser, so skip playwright and its pytest plugin.
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --frozen --no-dev --no-install-project --no-install-package playwright
+RUN uv sync --frozen --no-dev --no-install-project --no-install-package playwright --no-install-package pytest-playwright
 
 ENV PATH="/opt/venv/bin:$PATH"
 

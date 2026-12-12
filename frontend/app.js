@@ -246,12 +246,13 @@ function renderReport(data) {
   renderRows();
   renderPreview(data);
   enablePlanStage();
+  openPlan(); // loads this inspection's plan, so Code and Run unlock when they can (plan.js)
 }
 
 // ---------- stages (Inspect, Plan, ...) ----------
 
 const stageButtons = document.querySelectorAll(".stage[data-stage]");
-const stageViews = { inspect: $("stage-inspect"), plan: $("stage-plan"), code: $("stage-code") };
+const stageViews = { inspect: $("stage-inspect"), plan: $("stage-plan"), code: $("stage-code"), run: $("stage-run") };
 
 function showStage(name) {
   for (const btn of stageButtons) {
@@ -263,6 +264,7 @@ function showStage(name) {
   for (const [key, view] of Object.entries(stageViews)) view.hidden = key !== name;
   if (name === "plan") openPlan(); // in plan.js
   if (name === "code") openCode(); // in code.js
+  if (name === "run") openRun(); // in run.js
 }
 
 for (const btn of stageButtons) {
@@ -344,6 +346,7 @@ form.addEventListener("submit", async (event) => {
     if (!response.ok) throw new Error(data.detail || "Inspection failed");
     renderReport(data);
     statusEl.textContent = "";
+    loadRecent();
   } catch (err) {
     statusEl.className = "error";
     statusEl.textContent = "Error: " + err.message;
@@ -351,3 +354,51 @@ form.addEventListener("submit", async (event) => {
     button.disabled = false;
   }
 });
+
+// ---------- recent inspections (Step 4) ----------
+
+async function loadRecent() {
+  try {
+    const response = await fetch("/api/inspections");
+    if (!response.ok) return;
+    const items = await response.json();
+    $("recent-card").hidden = items.length === 0;
+    $("recent-list").replaceChildren(...items.slice(0, 12).map((item) => {
+      const li = el("li");
+      const btn = el("button", "recent-item");
+      btn.type = "button";
+      btn.title = item.url || "";
+      const host = (() => { try { return new URL(item.url).host; } catch { return item.url || ""; } })();
+      btn.append(
+        el("span", "recent-title", item.title || "(untitled page)"),
+        el("span", "muted", `${host} · ${(item.scanned_at || "").replace("T", " ").slice(0, 16)}`)
+      );
+      if (item.plan) btn.append(el("span", "recent-plan " + item.plan.status, `plan ${item.plan.status}`));
+      if (state.data?.inspection_id === item.inspection_id) btn.classList.add("current");
+      btn.addEventListener("click", () => reopenInspection(item.inspection_id));
+      li.append(btn);
+      return li;
+    }));
+  } catch {
+    /* the list is a convenience; ignore errors */
+  }
+}
+
+async function reopenInspection(id) {
+  statusEl.className = "";
+  statusEl.textContent = "Opening...";
+  try {
+    const response = await fetch(`/api/inspections/${encodeURIComponent(id)}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Could not open it");
+    urlInput.value = data.url;
+    renderReport(data);
+    statusEl.textContent = "";
+    loadRecent();
+  } catch (err) {
+    statusEl.className = "error";
+    statusEl.textContent = "Error: " + err.message;
+  }
+}
+
+loadRecent();

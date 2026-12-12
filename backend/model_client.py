@@ -100,6 +100,33 @@ def chat(messages, format=None, options=None, timeout=300):
     return data["message"]["content"], usage
 
 
+def chat_json(messages, schema, options=None):
+    """A chat call whose reply must be a JSON object in `schema`. One retry if it isn't.
+
+    Returns (reply dict, answer text, usage). Usage adds up both attempts and records
+    'attempts'. After two unreadable replies: ModelError with .usage attached.
+    """
+    total = None
+    for attempt in (1, 2):
+        answer, usage = chat(messages, format=schema, options=options)
+        if total is None:
+            total = dict(usage)
+        else:
+            for key in ("prompt_tokens", "output_tokens"):
+                total[key] = (total.get(key) or 0) + (usage.get(key) or 0)
+            total["response_time_s"] = round(total["response_time_s"] + usage["response_time_s"], 2)
+        total["attempts"] = attempt
+        try:
+            reply = json.loads(answer)
+            if isinstance(reply, dict):
+                return reply, answer, total
+        except ValueError:
+            pass
+    err = ModelError("The model did not return readable JSON after 2 attempts. Try again.")
+    err.usage = total  # so the failed call still shows up in the usage log
+    raise err
+
+
 def ask_model(goal, page, elements):
     """Send the selected elements to Ollama. Returns (answer, usage)."""
     return chat(build_messages(goal, page, elements))

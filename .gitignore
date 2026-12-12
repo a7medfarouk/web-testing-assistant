@@ -227,3 +227,6 @@ inspection_results
 
 # Phase 2 database (created automatically)
 data/assistant.db*
+
+# Phase 2 run evidence: screenshots and videos of every test run (created automatically)
+data/runs/

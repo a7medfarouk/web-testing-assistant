@@ -102,6 +102,11 @@ def test_step_errors():
     assert set(levels(problems)) == {"error"}
 
 
+def test_an_empty_field_value_is_a_valid_check():
+    case = good_case(expected=[{"check": "element_value", "element_id": 1, "value": "", "basis": "observed"}])
+    assert pd.validate_plan(plan(case), INSPECTION) == []
+
+
 def test_filling_an_empty_value_is_only_a_warning():
     case = good_case(steps=[{"action": "fill", "element_id": 1, "value": ""},
                             {"action": "click", "element_id": 3, "value": ""}])

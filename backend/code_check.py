@@ -13,9 +13,10 @@ Each problem is {"level", "file", "line", "message", "case"}. "error" blocks run
 tests; "warning" doesn't.
 """
 import ast
+import json
 import re
 
-from backend.codegen import choose_locator, module_name, test_prefix
+from backend.codegen import ACTION_CALLS, ASSERTIONS, choose_locator, module_name, test_prefix
 from backend.plan_design import CHECKS
 
 ERROR, WARNING = "error", "warning"
@@ -48,8 +49,35 @@ TEST_IMPORTS = {"re": None, "pytest": None, "playwright.sync_api": {"Page", "exp
 SKIPPING = {"skip", "xfail", "importorskip", "fail"}
 
 
-def _problem(level, file, line, message, case=None):
-    return {"level": level, "file": file, "line": line, "message": message, "case": case}
+def _problem(level, file, line, message, case=None, hint=None):
+    """hint: the exact line the approved case needs, when we can write it (for the fix attempt)."""
+    problem = {"level": level, "file": file, "line": line, "message": message, "case": case}
+    if hint:
+        problem["hint"] = hint
+    return problem
+
+
+def _literal(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _step_hint(po, var, step):
+    """The page object call that does an approved step, e.g. login.fill_username_input("x")."""
+    action, element_id, value = step
+    method = next((name for name, (a, prop, fixed, _) in po["methods"].items()
+                   if a == action and po["elements"].get(prop) == element_id and fixed is None), None)
+    if method is None:
+        return None
+    return f"{var}.{method}(" + (_literal(value) if ACTION_CALLS[action][0] else "") + ")"
+
+
+def _assert_hint(po, var, key):
+    """The assertion for an approved expected result, as the check → assertion table writes it."""
+    check, element_id, value = key
+    prop = next((p for p, e in po["elements"].items() if e == element_id), None)
+    if element_id is not None and prop is None:
+        return None
+    return ASSERTIONS[check].format(po=var, prop=prop, value=_literal(value))
 
 
 def _parse(source, file, problems):
@@ -400,6 +428,16 @@ def _check_test_rules(tree, po, problems):
         elif isinstance(node, (ast.Try, ast.With)) or type(node).__name__ == "TryStar":
             problems.append(_problem(ERROR, TESTS, node.lineno,
                                      "try/except and with-blocks aren't allowed in tests: they can hide failures."))
+        elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            # A fixture or hook in the test file could replace the runner's own (the
+            # network limit, the timeouts), so tests are plain functions.
+            if node.decorator_list:
+                problems.append(_problem(ERROR, TESTS, node.lineno,
+                                         "Decorators aren't allowed in tests: they could change "
+                                         "fixtures the runner relies on."))
+            if node.name.startswith("pytest_") or isinstance(node, ast.ClassDef):
+                problems.append(_problem(ERROR, TESTS, node.lineno,
+                                         f"'{node.name}' isn't allowed in tests: write plain test functions."))
 
     # Members used on page object variables must exist; `x.page` only inside expect(...).
     variables = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign)
@@ -460,6 +498,8 @@ def check_intent(tree, po, plan, problems):
             problems.append(_problem(ERROR, TESTS, func.lineno,
                                      f"{func.name} must call open() before its first step.", cid))
 
+        var = sorted(reader.variables)[0]
+
         # Steps: the same actions on the same elements with the same values, in order.
         approved = [(s["action"], s["element_id"],
                      s["value"] if s["action"] in ("fill", "select", "press") else None)
@@ -473,14 +513,15 @@ def check_intent(tree, po, plan, problems):
                 continue
             if got is None:
                 problems.append(_problem(ERROR, TESTS, line,
-                                         f"Step {i + 1} ({_step(want)}) is missing.", cid))
+                                         f"Step {i + 1} ({_step(want)}) is missing.", cid,
+                                         _step_hint(po, var, want)))
             elif want is None:
                 problems.append(_problem(ERROR, TESTS, line,
                                          f"Extra step {i + 1} ({_step(got)}) isn't in the approved case.", cid))
             else:
                 problems.append(_problem(ERROR, TESTS, line,
                                          f"Step {i + 1} should be {_step(want)}, but the test does {_step(got)}.",
-                                         cid))
+                                         cid, _step_hint(po, var, want)))
 
         # Expected results: each approved one asserted with its approved value.
         remaining = list(reader.assertions)
@@ -493,7 +534,7 @@ def check_intent(tree, po, plan, problems):
             if hit is None:
                 problems.append(_problem(ERROR, TESTS, func.lineno,
                                          f"Expected result {n} ({_describe(*key)}) is not asserted with "
-                                         "its approved value.", cid))
+                                         "its approved value.", cid, _assert_hint(po, var, key)))
                 continue
             remaining.remove(hit)
             if hit[3] < last_step:

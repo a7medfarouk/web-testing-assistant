@@ -434,3 +434,215 @@ def test_frontend_has_the_code_tab(client):
     page = client.get("/").text
     assert 'data-stage="code"' in page and 'id="stage-code"' in page and "code.js" in page
     assert client.get("/code.js").status_code == 200
+
+
+# ---------- Step 4: runs (G2), review, revision, recent inspections ----------
+
+import base64 as _b64  # noqa: E402
+
+PNG_B64 = TINY_PNG
+WEBM_B64 = _b64.b64encode(b"webm").decode()
+
+
+def runner_reply(outcome="passed", error=None, message=None):
+    return {
+        "results": [] if error else [{
+            "test_name": "test_tc1_email", "outcome": outcome, "duration_s": 1.2,
+            "message": message,
+            "details": ('E   Actual value: \nE   - Expect "to_have_value" get_by_label("Email", exact=True)'
+                        if message else None),
+            "screenshot": PNG_B64, "video": WEBM_B64,
+        }],
+        "duration_s": 3.4, "error": error, "blocked": ["https://evil.example/"],
+        "exit_code": 0, "output": "pytest output" if error else None, "target": "example.com",
+    }
+
+
+@pytest.fixture
+def fake_runner(monkeypatch):
+    """The runner: /inspect returns the fake inspection, /run returns fake_runner.reply."""
+    class Fake:
+        reply = runner_reply()
+        status = 200
+        calls = []
+
+    def post(url, json=None, timeout=None):
+        if url.endswith("/run"):
+            Fake.calls.append(json)
+            return FakeResponse(Fake.status, Fake.reply)
+        return FakeResponse(200, fake_inspection())
+    monkeypatch.setattr(main.httpx, "post", post)
+    return Fake
+
+
+@pytest.fixture
+def ready_code(client, approved_plan, fake_model):
+    fake_model.replies = [code_reply()]
+    return generate_code(client, approved_plan).json()["code"]
+
+
+def start_run(client, plan_id, code, **body):
+    return client.post(f"/api/plans/{plan_id}/runs", json={
+        "page_object_version": code["page_object_version"], "tests_version": code["tests_version"], **body})
+
+
+def test_run_needs_the_newest_ready_code(client, approved_plan, fake_model, fake_runner):
+    assert client.post(f"/api/plans/{approved_plan}/runs",
+                       json={"page_object_version": 1, "tests_version": 1}).status_code == 409  # no code
+    fake_model.replies = [code_reply()]
+    code = generate_code(client, approved_plan).json()["code"]
+    assert start_run(client, approved_plan, {**code, "tests_version": 9}).status_code == 409  # not newest
+
+    tests = client.get(f"/api/plans/{approved_plan}").json()["latest"]["tests"]["content"]
+    broken = client.post(f"/api/plans/{approved_plan}/versions", json={
+        "kind": "tests", "content": tests.replace('"a@b.c")\n', '"x")\n')}).json()["code"]
+    r = start_run(client, approved_plan, broken)
+    assert r.status_code == 409 and r.json()["detail"]["summary"]["errors"] >= 1
+
+    client.post(f"/api/plans/{approved_plan}/versions/tests/1/restore")
+    plan = json.loads(client.get(f"/api/plans/{approved_plan}").json()["latest"]["plan"]["content"])
+    plan["cases"][0]["title"] = "Renamed"
+    client.post(f"/api/plans/{approved_plan}/versions", json={"kind": "plan", "content": plan})
+    stale = client.get(f"/api/plans/{approved_plan}").json()["code"]
+    r = start_run(client, approved_plan, stale)
+    assert r.status_code == 409 and "out of date" in r.json()["detail"]
+    assert fake_runner.calls == []  # nothing reached the runner
+
+
+def test_run_records_g2_results_and_files(client, approved_plan, ready_code, fake_runner):
+    r = start_run(client, approved_plan, ready_code)
+    assert r.status_code == 200
+    run = r.json()
+    assert run["status"] == "finished" and run["approved_at"] and run["started_at"] and run["finished_at"]
+    assert (run["page_object_version"], run["tests_version"]) == (1, 1)
+    assert run["target"] == "https://example.com/login" and run["blocked"] == ["https://evil.example/"]
+    assert run["duration_s"] == 3.4 and run["selected"] is None
+    result = run["results"][0]
+    assert result["case_id"] == "TC1" and result["outcome"] == "passed"
+    assert result["screenshot"] == "test_tc1_email.png" and result["video"] == "test_tc1_email.webm"
+
+    sent = fake_runner.calls[0]
+    assert sent["module"] == "login_page" and "class LoginPage" in sent["page_object"]
+    assert sent["target_url"] == "https://example.com/login" and sent["selected"] is None
+
+    shot = client.get(f"/api/runs/{run['id']}/files/test_tc1_email.png")
+    assert shot.status_code == 200 and shot.headers["content-type"] == "image/png"
+    video = client.get(f"/api/runs/{run['id']}/files/test_tc1_email.webm")
+    assert video.headers["content-type"] == "video/webm" and video.content == b"webm"
+    assert client.get(f"/api/runs/{run['id']}/files/..%2Fassistant.db").status_code == 404
+
+    runs = client.get(f"/api/plans/{approved_plan}/runs").json()
+    assert [(x["id"], x["passed"], x["failed"]) for x in runs] == [(run["id"], 1, 0)]
+    assert client.get(f"/api/runs/{run['id']}").json()["results"][0]["case_id"] == "TC1"
+    assert client.get("/api/runs/999").status_code == 404
+
+
+def test_run_selected_tests(client, approved_plan, ready_code, fake_runner):
+    assert start_run(client, approved_plan, ready_code, tests=["test_tc1_email"]).json()["selected"] == ["test_tc1_email"]
+    assert fake_runner.calls[-1]["selected"] == ["test_tc1_email"]
+    assert start_run(client, approved_plan, ready_code, tests=["test_nope"]).status_code == 400
+    assert start_run(client, approved_plan, ready_code, tests=[]).status_code == 400
+
+
+def test_runner_problems_close_the_run_with_an_error(client, approved_plan, ready_code, fake_runner, monkeypatch):
+    fake_runner.reply = runner_reply(error="The run took longer than 120 s and was stopped.")
+    run = start_run(client, approved_plan, ready_code).json()
+    assert run["status"] == "error" and "longer than 120 s" in run["error"] and "pytest output" in run["error"]
+
+    def down(*a, **k):
+        raise main.httpx.ConnectError("down")
+    monkeypatch.setattr(main.httpx, "post", down)
+    assert start_run(client, approved_plan, ready_code).status_code == 502
+    assert client.get(f"/api/plans/{approved_plan}/runs").json()[0]["status"] == "error"
+
+
+def test_mark_a_real_failure(client, approved_plan, ready_code, fake_runner):
+    passed = start_run(client, approved_plan, ready_code).json()
+    assert client.post(f"/api/runs/{passed['id']}/results/test_tc1_email/review", json={}).status_code == 409
+    fake_runner.reply = runner_reply("failed", message="AssertionError")
+    failed = start_run(client, approved_plan, ready_code).json()
+    r = client.post(f"/api/runs/{failed['id']}/results/test_tc1_email/review", json={"note": "Bug #12"})
+    assert r.json()["review"] == "real_failure" and r.json()["feedback"] == "Bug #12" and r.json()["reviewed_at"]
+    assert client.post(f"/api/runs/{failed['id']}/results/test_nope/review", json={}).status_code == 404
+
+
+def revised_reply(value=""):
+    case = {"title": "Email field is shown", "steps": [{"action": "fill", "element_id": 1, "value": "a@b.c"}],
+            "expected": [{"check": "element_value", "element_id": 1, "value": value, "basis": "observed"}]}
+    return json.dumps({"case": case, "changes": [{"what": "Expect an empty field", "why": "The run showed it"}]})
+
+
+def test_feedback_revision_needs_acknowledged_approval(client, approved_plan, ready_code, fake_runner,
+                                                       fake_model, isolated_data):
+    fake_runner.reply = runner_reply("failed", message="AssertionError: expected 'a@b.c'\nActual value: ")
+    run = start_run(client, approved_plan, ready_code).json()
+    url = f"/api/runs/{run['id']}/results/test_tc1_email/revise"
+    assert client.post(url, json={"feedback": "  "}).status_code == 400
+
+    fake_model.replies = [revised_reply()]
+    r = client.post(url, json={"feedback": "The field is cleared after submit."})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["version"] == 2 and body["source"] == "model" and "run #" in body["note"]
+    assert body["reasons"][0]["what"] == "Expect an empty field"
+    assert [c["kind"] for c in body["changes"]] == ["expected_changed"] and not body["changes"][0]["weakens"]
+    assert json.loads(body["content"])["cases"][0]["expected"][0]["basis"] == "observed"  # seen in the run
+    assert client.get(f"/api/runs/{run['id']}").json()["results"][0]["review"] == "revised"
+    assert model_log(isolated_data)[-1]["purpose"] == "run_revise"
+
+    plan = client.get(f"/api/plans/{approved_plan}").json()
+    assert plan["status"] == "draft" and plan["latest"]["plan"]["changes"]
+    r = client.post(f"/api/plans/{approved_plan}/approve", json={"version": 2})
+    assert r.status_code == 409 and r.json()["detail"]["changes"][0]["kind"] == "expected_changed"
+    ok = client.post(f"/api/plans/{approved_plan}/approve", json={"version": 2, "acknowledge_changes": True})
+    assert ok.status_code == 200 and ok.json()["approved_version"] == 2
+    assert client.get(f"/api/plans/{approved_plan}").json()["latest"]["plan"]["changes"] == []
+
+    fake_model.replies = [code_reply(GOOD_TEST.replace('to_have_value("a@b.c")', 'to_have_value("")'))]
+    code = generate_code(client, approved_plan).json()["code"]
+    assert code["ready"] and code["plan_version"] == 2
+    fake_runner.reply = runner_reply()
+    rerun = start_run(client, approved_plan, code, tests=["test_tc1_email"]).json()
+    assert rerun["results"][0]["outcome"] == "passed" and rerun["tests_version"] == 2
+    first = client.get(f"/api/runs/{run['id']}").json()
+    assert first["results"][0]["outcome"] == "failed"  # the old failure stays on record
+
+
+def test_revise_model_errors(client, approved_plan, ready_code, fake_runner, fake_model, isolated_data):
+    fake_runner.reply = runner_reply("failed", message="AssertionError")
+    run = start_run(client, approved_plan, ready_code).json()
+    fake_model.replies = ["nope", "nope"]
+    r = client.post(f"/api/runs/{run['id']}/results/test_tc1_email/revise", json={"feedback": "x"})
+    assert r.status_code == 502 and model_log(isolated_data)[-1]["error"]
+    assert client.get(f"/api/plans/{approved_plan}").json()["latest"]["plan"]["version"] == 1
+
+
+def test_plan_edits_that_change_intent_need_acknowledgement(client, approved_plan):
+    plan = json.loads(client.get(f"/api/plans/{approved_plan}").json()["latest"]["plan"]["content"])
+    plan["cases"][0]["expected"][0]["value"] = "a@"   # exact value: changed
+    client.post(f"/api/plans/{approved_plan}/versions", json={"kind": "plan", "content": plan})
+    r = client.post(f"/api/plans/{approved_plan}/approve", json={"version": 2})
+    assert r.status_code == 409 and "'a@b.c' → 'a@'" in r.json()["detail"]["changes"][0]["message"]
+    del plan["cases"][0]["expected"][0]                  # removed: weakens
+    plan["cases"][0]["expected"].append({"check": "page_text", "element_id": None, "value": "Hi",
+                                         "basis": "requirement"})
+    client.post(f"/api/plans/{approved_plan}/versions", json={"kind": "plan", "content": plan})
+    changes = client.post(f"/api/plans/{approved_plan}/approve", json={"version": 3}).json()["detail"]["changes"]
+    assert [(c["kind"], c["weakens"]) for c in changes] == [("expected_removed", True), ("expected_added", False)]
+
+
+def test_recent_inspections(client, inspection_id, approved_plan):
+    found = client.get("/api/inspections").json()
+    assert found[0]["inspection_id"] == inspection_id and found[0]["title"] == "Login"
+    assert found[0]["plan"]["status"] == "approved" and "elements" not in found[0]
+    one = client.get(f"/api/inspections/{inspection_id}").json()
+    assert one["inspection_id"] == inspection_id and one["elements"][0]["label"] == "Email"
+    assert client.get("/api/inspections/nope").status_code == 404
+    assert client.get("/api/inspections/..%2F..%2Fetc").status_code == 404
+
+
+def test_frontend_has_the_run_tab(client):
+    page = client.get("/").text
+    assert 'data-stage="run"' in page and 'id="stage-run"' in page and "run.js" in page
+    assert 'id="recent-list"' in page and 'id="plan-ack"' in page
+    assert client.get("/run.js").status_code == 200

@@ -438,7 +438,9 @@ def validate_plan(plan, inspection):
                 needs_element, needs_value = CHECKS[check]
                 if needs_element:
                     _check_element(exp.get("element_id"), elements, cid, where, problems)
-                if needs_value and not _text(exp.get("value")):
+                # An empty element_value is a real check ("the field is empty"); an empty
+                # text to look for would match anything.
+                if needs_value and not _text(exp.get("value")) and check != "element_value":
                     problems.append(_problem(ERROR, f"'{check}' needs a value.", cid, where))
             basis = exp.get("basis")
             if basis not in BASES:

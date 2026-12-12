@@ -14,7 +14,7 @@
         <button type="button" class="stage active" data-stage="inspect" aria-current="step">Inspect</button>
         <button type="button" class="stage" data-stage="plan" disabled title="Inspect a page first">Plan</button>
         <button type="button" class="stage" data-stage="code" disabled title="Approve a test plan first">Code</button>
-        <button type="button" class="stage" disabled title="Coming next">Run</button>
+        <button type="button" class="stage" data-stage="run" disabled title="Generate code that passes the checks first">Run</button>
         <button type="button" class="stage" disabled title="Coming next">Maintain</button>
       </nav>
     </div>
@@ -41,6 +41,12 @@
         <p id="selection-summary" class="pill" hidden></p>
         <button id="ask-btn" type="button" class="primary">Ask the model</button>
         <button id="clear-selection" type="button" class="link" hidden>Clear selection</button>
+      </section>
+
+      <section id="recent-card" class="card" hidden>
+        <h2>Recent inspections</h2>
+        <p class="helper">Reopen a saved inspection with its plan, code and runs.</p>
+        <ul id="recent-list" class="recent-list"></ul>
       </section>
     </aside>
 
@@ -137,6 +143,11 @@
         <h2><span class="num">2</span>Approve the plan</h2>
         <div id="plan-badge" class="plan-badge none">No plan yet</div>
         <ul id="plan-summary" class="plan-summary" hidden></ul>
+        <div id="plan-changes" class="intent-changes" hidden>
+          <p class="helper">Changes to what the tests do or check since the approved version:</p>
+          <ul id="plan-changes-list"></ul>
+          <label class="ack"><input id="plan-ack" type="checkbox"> I confirm these changes to the tests</label>
+        </div>
         <button id="approve-btn" type="button" class="primary" disabled>Approve plan (G1)</button>
         <p id="approve-hint" class="helper"></p>
         <p id="plan-usage" class="usage" hidden></p>
@@ -245,8 +256,41 @@
     </section>
   </main>
 
+  <main id="stage-run" hidden>
+    <aside>
+      <section class="card">
+        <h2><span class="num">1</span>Approve and run</h2>
+        <p id="run-what" class="helper"></p>
+        <div id="run-tests" class="run-tests"></div>
+        <button id="run-btn" type="button" class="primary" disabled>Approve and run (G2)</button>
+        <p id="run-hint" class="helper"></p>
+        <p id="run-status" role="status"></p>
+      </section>
+
+      <section class="card">
+        <h2><span class="num">2</span>Run history</h2>
+        <ul id="run-history" class="run-history"></ul>
+        <p id="run-history-empty" class="helper">No runs yet.</p>
+      </section>
+    </aside>
+
+    <section class="content">
+      <div id="run-empty" class="card empty">
+        <h2>No runs yet</h2>
+        <p class="muted">Tick the tests to run and click <b>Approve and run</b>. The runner runs them headless, limited to the inspected site, and keeps a screenshot and a video of every test.</p>
+      </div>
+
+      <div id="run-body" hidden>
+        <section id="run-summary" class="card run-summary"></section>
+        <section id="revision-card" class="card revision" hidden></section>
+        <div id="run-results"></div>
+      </div>
+    </section>
+  </main>
+
   <script src="app.js"></script>
   <script src="plan.js"></script>
   <script src="code.js"></script>
+  <script src="run.js"></script>
 </body>
 </html>

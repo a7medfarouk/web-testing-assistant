@@ -2,23 +2,26 @@
 
 Progress against the course brief (Phase 1 and Phase 2), so anyone on the team can see what is done and where to pick up. Update it at the end of every step.
 
-**Last updated:** 2026-12-12, after Phase 2 Step 3 (POM code generation and review).
+**Last updated:** 2026-12-12, after Phase 2 Step 4 (execution and review, G2).
 
 ## Where to pick up
 
-**Next:** [Step 4 — Execution and review (G2)](#step-4--execution-and-review-next).
+**Next:** [Step 5 — Maintenance (G3)](#step-5--maintenance-g3-next).
 
-Before starting Step 4:
+Before starting Step 5:
 
-1. Run `uv sync` and `uv run pytest`. It should end with **155 passed**.
-2. Step 3 was checked live with `qwen2.5-coder:7b` on an Apple M1 Pro: 5–16 s per generation, and in 5 of 6 runs the code passed the checks first time. The generated files were run by hand with pytest-playwright in a visible browser: 3 of 3 and 1 of 1 tests passed. One run failed on a wrong requirement, which is a real failure and stayed visible. Results: [phase2-step3-code-generation.md §10](phase2-step3-code-generation.md#10-tests).
-3. Read [phase2-step3-code-generation.md §12](phase2-step3-code-generation.md#12-how-step-4-uses-this) for what Step 4 must respect:
-   - run only code with `code.ready`;
-   - check it again on the server before the run;
-   - record the exact code versions in `runs`;
-   - write the page object as `<module>.py` next to the tests;
-   - allow only the target URL's host.
-4. Known gap: after a browser reload the UI can't reopen an earlier inspection, so the Plan and Code tabs need a fresh inspection in that page session. Consider a small "previous inspections" list early in Step 4: it makes reruns much easier to demo.
+1. Run `uv sync` and `uv run pytest`. It should end with **208 passed**. 6 tests start headless Chromium on a local page; they skip if Playwright's Chromium isn't installed (`uv run playwright install chromium`).
+2. Step 4 was checked live with `qwen2.5-coder:7b` on an Apple M1 Pro, following the brief's demo sequence:
+   1. run, with a test failing on a wrong requirement;
+   2. feedback, then a model revision (15 s);
+   3. confirm the changes, approve (G1) and regenerate;
+   4. rerun only that test, and it passed.
+   Results and what the live check changed: [phase2-step4-execution.md §10](phase2-step4-execution.md#10-tests).
+3. Read [phase2-step4-execution.md §12](phase2-step4-execution.md#12-how-step-5-uses-this) for what Step 5 can reuse:
+   - a repair is a new `page_object` version with source `repair`;
+   - selected reruns already work;
+   - `intent_changes` must stay empty for a locator-only repair.
+4. **Open:** the Docker images weren't rebuilt and tried after Step 4, and the runner image now needs `pytest-playwright`. Do this before the submission (Step 8) at the latest.
 
 How we work on each step: write the plan → get approval → build → document it in `docs/phase2-stepN-*.md` → run the tests and a live check → update this checklist.
 
@@ -34,9 +37,10 @@ How we work on each step: write the plan → get approval → build → document
 - [x] Page content treated as data, not instructions — **done** (`textContent` in the UI, rule in every prompt)
 - [x] Provider token counts used (from Ollama), not estimates — **done**
 - [x] Assistant asks for clarification when the evidence is insufficient — **done** (Step 2: questions in the plan, answered or dismissed before approval)
-- [ ] Explicit approval before running tests (G2) and before applying maintenance changes (G3). *G1, approval of the test plan, is done.*
-- [ ] Runner limited to the approved target URL, with controlled filesystem access and no free host commands (matters once tests run, Step 4)
-- [ ] Model response time shown separately from browser/test time (Step 4/6)
+- [ ] Explicit approval before running tests (G2) and before applying maintenance changes (G3). *G1 and G2 are done; G3 is Step 5.*
+- [x] Runner limited to the approved target URL, with controlled filesystem access and no free host commands — **done** (Step 4: page loads only to the target host, fresh temporary folder, minimal environment, `python -I`, timeout, code checks; local runs have no container wall, see Step 4 §11)
+- [x] Model response time shown separately from browser/test time — **done** (Step 4: run summary shows test time; each model call shows its own time). *Averages are Step 6.*
+- [x] Test intent can't be weakened silently — **done** (Step 3 intent check on code; Step 4 intent changes on plan approval need confirmation)
 - [ ] Reused results distinguished from fresh model calls (Step 6)
 - [ ] Rate limits and resource constraints documented for Phase 2 workloads (Step 8)
 
@@ -71,12 +75,12 @@ Since Phase 1:
 - [x] Tester can review (and edit) the code — **done** (CodeMirror editor with a plain fallback, problems with jump-to-line, locators table, every save checked)
 - [x] Test intent kept: every approved step and expected result in the code with its approved value — **done** (Step 4 reuses this to stop weakened assertions)
 
-**Execution and review (4)** — Step 4
+**Execution and review (4)** — Step 4, **done**
 
-- [ ] Run approved tests in the isolated runner with a visible browser (G2)
-- [ ] Show pass/fail, screenshots and failure details
-- [ ] Tester feedback → revised test → approved rerun
-- [ ] Real failures stay visible (no weakened assertions). *The intent check from Step 3 already blocks weakened, reversed or removed assertions.*
+- [x] Run approved tests in the isolated runner (G2) — **done**, **headless by decision**; screenshot and video of every test instead of a visible window. *Explain this at the demo: the brief says "visible browser".*
+- [x] Show pass/fail, screenshots and failure details — **done** (plus a video per test, and blocked navigations)
+- [x] Tester feedback → revised test → approved rerun — **done** (model revises the case from feedback + failure output → confirm changes → G1 → regenerate → G2 rerun of all or only the affected tests)
+- [x] Real failures stay visible (no weakened assertions) — **done** ("Real bug in the page" marks a failure and keeps the test; run history keeps every failure; weakening needs explicit confirmation)
 
 **Assisted maintenance (4)** — Step 5
 
@@ -91,7 +95,7 @@ Since Phase 1:
 - [x] Store versions of test cases and code — **done** (Step 1 storage; Step 2 saves every plan version; Step 3 saves every page object and test version, linked to its plan version)
 - [ ] Show the text difference between versions (*API done in Step 1, UI in Step 6*)
 - [ ] Restore an earlier version (*API done in Step 1, UI in Step 6*)
-- [x] Per-call tokens and response time — **done** (Phase 1, Step 2 plan calls, Step 3 code calls, including the fix attempt)
+- [x] Per-call tokens and response time — **done** (Phase 1, Step 2 plan calls, Step 3 code calls including the fix attempt, Step 4 revisions)
 - [ ] Session or page-level average response time
 
 **Integration and code defense (2)** — Step 8
@@ -120,8 +124,8 @@ Since Phase 1:
 | 1 | Storage (SQLite plans, versions, runs) and the stage bar | **Done** | [phase2-step1-storage.md](phase2-step1-storage.md) |
 | 2 | Collaborative test design, gate G1 | **Done** | [phase2-step2-test-design.md](phase2-step2-test-design.md) |
 | 3 | POM code generation and review | **Done** | [phase2-step3-code-generation.md](phase2-step3-code-generation.md) |
-| 4 | Execution and review (G2), runner isolation | **Next** | — |
-| 5 | Maintenance: rescan, compare, repairs (G3) | To do | — |
+| 4 | Execution and review (G2), runner isolation | **Done** | [phase2-step4-execution.md](phase2-step4-execution.md) |
+| 5 | Maintenance: rescan, compare, repairs (G3) | **Next** | — |
 | 6 | Versioning UI (history, diff, restore) and timing averages | To do | — |
 | 7 | Rehearse with a two-version practice site | To do | — |
 | 8 | Docs, exports and submission | To do | — |
@@ -130,19 +134,17 @@ Since Phase 1:
 
 Built as planned: page object from the inspection in plain code; the model writes the tests; strict checks; one fix attempt; CodeMirror with a plain fallback; unobserved locators are errors. See [phase2-step3-code-generation.md](phase2-step3-code-generation.md). G2 moved to Step 4 as **Approve and run**.
 
-### Step 4 — Execution and review (next)
+### Step 4 — Execution and review (done)
 
-- **Approve and run (G2):** only when `code.ready`. Check again on the server, then create a `runs` row with the exact `page_object_version` and `tests_version`.
-- Runner endpoint `POST /run`: writes the approved code to a temporary folder (page object as `<module>.py`, tests as `test_<name>.py`), runs `pytest` with pytest-playwright (headed locally), with a timeout.
-- Isolation: Playwright blocks requests to any domain other than the approved target; limited environment variables; no shell access.
-- Per test: pass/fail, error message, screenshot on failure, run time (stored in `runs` / `run_results`).
-- Feedback: the model revises a test into a new code version, the tester sees the diff and approves the rerun. A revision that removes or loosens an assertion is flagged and needs explicit approval.
+Built as planned, headless (decision), with a video per test (added on request). The feedback revision works on the plan case, then the code is regenerated. The "Recent inspections" list was added. See [phase2-step4-execution.md](phase2-step4-execution.md).
 
-### Step 5 — Maintenance (G3)
+### Step 5 — Maintenance (G3) (next)
 
 - **Rescan** makes a new inspection; plain-code matching (id, name, label, text, role, placeholder, tag, position) sorts elements into unchanged, locator changed, missing and new.
 - For each broken locator: propose the best candidate with evidence. If the top two score about the same, mark it **ambiguous** and ask the tester.
 - **Approve repair** changes only that locator in the page object (new `repair` version), then reruns the affected tests. Old and new annotated screenshots side by side.
+- The code checks must verify locators against the **new** inspection after a rescan (today they use the plan's inspection). The intent changes for a repair must be empty.
+- Rerun only the affected tests with `POST /api/plans/{id}/runs` and `tests` (built in Step 4).
 
 ### Step 6 — Versioning UI and timing
 

@@ -5,6 +5,7 @@ Phase 2 is stored here. Versions are never overwritten: saving or restoring alwa
 adds a new version, so any two versions can be compared later.
 """
 import difflib
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -56,7 +57,11 @@ CREATE TABLE IF NOT EXISTS runs (
     approved_at         TEXT NOT NULL,
     started_at          TEXT,
     finished_at         TEXT,
-    duration_s          REAL
+    duration_s          REAL,
+    target              TEXT,
+    selected            TEXT,
+    error               TEXT,
+    blocked             TEXT
 );
 
 CREATE TABLE IF NOT EXISTS run_results (
@@ -66,7 +71,13 @@ CREATE TABLE IF NOT EXISTS run_results (
     outcome    TEXT NOT NULL CHECK (outcome IN ('passed', 'failed', 'error', 'skipped')),
     duration_s REAL,
     message    TEXT,
-    screenshot TEXT
+    screenshot TEXT,
+    case_id    TEXT,
+    details    TEXT,
+    video      TEXT,
+    review     TEXT,
+    feedback   TEXT,
+    reviewed_at TEXT
 );
 """.replace("ARTIFACT_VERSIONS_COLUMNS", ARTIFACT_VERSIONS_COLUMNS)
 
@@ -95,7 +106,21 @@ def _check(value, allowed, name):
 
 
 # Columns added after Step 1. init_db adds them to databases created before.
-MIGRATIONS = (("plans", "approved_version", "INTEGER"),)
+MIGRATIONS = (
+    ("plans", "approved_version", "INTEGER"),
+    # Step 4: what a run was limited to, and the tester's review of each result.
+    ("runs", "target", "TEXT"),        # the only host the tests may navigate to
+    ("runs", "selected", "TEXT"),      # JSON list of test names, or NULL for all
+    ("runs", "error", "TEXT"),         # why the run itself failed (timeout, ...)
+    ("runs", "blocked", "TEXT"),       # JSON list of navigations the runner blocked
+    ("run_results", "case_id", "TEXT"),
+    ("run_results", "details", "TEXT"),       # full failure output
+    ("run_results", "video", "TEXT"),
+    ("run_results", "review", "TEXT"),        # 'real_failure' or 'revised'
+    ("run_results", "feedback", "TEXT"),
+    ("run_results", "reviewed_at", "TEXT"),
+)
+REVIEWS = ("real_failure", "revised")
 
 
 def init_db():
@@ -295,8 +320,11 @@ def diff_versions(plan_id, kind, a, b):
 
 # ---------- runs ----------
 
-def create_run(plan_id, page_object_version, tests_version):
-    """Record an approved run of specific code versions. Returns the run."""
+def create_run(plan_id, page_object_version, tests_version, target=None, selected=None):
+    """Gate G2: record an approved run of specific code versions. Returns the run.
+
+    selected: the test names to run, or None for all of them.
+    """
     if get_plan(plan_id) is None:
         raise LookupError("Plan not found.")
     for kind, version in (("page_object", page_object_version), ("tests", tests_version)):
@@ -304,25 +332,74 @@ def create_run(plan_id, page_object_version, tests_version):
             raise LookupError(f"{kind} version {version} not found.")
     with _connect() as conn:
         cur = conn.execute(
-            "INSERT INTO runs (plan_id, page_object_version, tests_version, status, approved_at) "
-            "VALUES (?, ?, ?, 'approved', ?)",
-            (plan_id, page_object_version, tests_version, _now()),
+            "INSERT INTO runs (plan_id, page_object_version, tests_version, status, approved_at, "
+            "target, selected) VALUES (?, ?, ?, 'approved', ?, ?, ?)",
+            (plan_id, page_object_version, tests_version, _now(), target,
+             json.dumps(selected) if selected is not None else None),
         )
         run_id = cur.lastrowid
     return get_run(run_id)
 
 
-def add_run_result(run_id, test_name, outcome, duration_s=None, message=None, screenshot=None):
+def start_run(run_id):
+    with _connect() as conn:
+        conn.execute("UPDATE runs SET status = 'running', started_at = ? WHERE id = ?", (_now(), run_id))
+    return get_run(run_id)
+
+
+def finish_run(run_id, status, duration_s=None, error=None, blocked=None):
+    """Close a run: status 'finished' (tests ran, whatever their outcome) or 'error'."""
+    _check(status, ("finished", "error"), "status")
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE runs SET status = ?, finished_at = ?, duration_s = ?, error = ?, blocked = ? "
+            "WHERE id = ?",
+            (status, _now(), duration_s, error, json.dumps(blocked or []), run_id),
+        )
+    return get_run(run_id)
+
+
+def add_run_result(run_id, test_name, outcome, duration_s=None, message=None, screenshot=None,
+                   case_id=None, details=None, video=None):
     """Store the result of one test in a run."""
     _check(outcome, OUTCOMES, "outcome")
     if get_run(run_id) is None:
         raise LookupError("Run not found.")
     with _connect() as conn:
         conn.execute(
-            "INSERT INTO run_results (run_id, test_name, outcome, duration_s, message, screenshot) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (run_id, test_name, outcome, duration_s, message, screenshot),
+            "INSERT INTO run_results (run_id, test_name, outcome, duration_s, message, screenshot, "
+            "case_id, details, video) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, test_name, outcome, duration_s, message, screenshot, case_id, details, video),
         )
+
+
+def review_result(run_id, test_name, review, feedback=None):
+    """The tester's verdict on one result: a real failure of the page, or revised."""
+    _check(review, REVIEWS, "review")
+    with _connect() as conn:
+        cur = conn.execute(
+            "UPDATE run_results SET review = ?, feedback = ?, reviewed_at = ? "
+            "WHERE run_id = ? AND test_name = ?",
+            (review, feedback, _now(), run_id, test_name),
+        )
+    if cur.rowcount == 0:
+        raise LookupError("Result not found.")
+    return get_result(run_id, test_name)
+
+
+def _run_row(row):
+    run = dict(row)
+    for key in ("selected", "blocked"):
+        run[key] = json.loads(run[key]) if run.get(key) else ([] if key == "blocked" else None)
+    return run
+
+
+def get_result(run_id, test_name):
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM run_results WHERE run_id = ? AND test_name = ?", (run_id, test_name)
+        ).fetchone()
+    return dict(row) if row else None
 
 
 def get_run(run_id):
@@ -332,8 +409,21 @@ def get_run(run_id):
         if row is None:
             return None
         results = conn.execute(
-            "SELECT test_name, outcome, duration_s, message, screenshot "
-            "FROM run_results WHERE run_id = ? ORDER BY id",
-            (run_id,),
+            "SELECT * FROM run_results WHERE run_id = ? ORDER BY id", (run_id,)
         ).fetchall()
-    return {**dict(row), "results": [dict(r) for r in results]}
+    return {**_run_row(row), "results": [dict(r) for r in results]}
+
+
+def list_runs(plan_id):
+    """The plan's runs, newest first, with how many tests passed and failed."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT r.*, "
+            "SUM(x.outcome = 'passed') AS passed, "
+            "SUM(x.outcome IN ('failed', 'error')) AS failed, "
+            "COUNT(x.id) AS total "
+            "FROM runs r LEFT JOIN run_results x ON x.run_id = r.id "
+            "WHERE r.plan_id = ? GROUP BY r.id ORDER BY r.id DESC",
+            (plan_id,),
+        ).fetchall()
+    return [{**_run_row(r), "passed": r["passed"] or 0, "failed": r["failed"] or 0} for r in rows]

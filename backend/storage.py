@@ -8,7 +8,9 @@ from urllib.parse import urlparse
 from backend.config import DATA_DIR
 
 INSPECTIONS_DIR = DATA_DIR / "inspections"
+RUNS_DIR = DATA_DIR / "runs"
 MODEL_LOG = DATA_DIR / "model_calls.jsonl"
+RUN_FILE = re.compile(r"[A-Za-z0-9_]+\.(png|webm)")
 
 
 def save_inspection(result):
@@ -42,6 +44,45 @@ def load_inspection(inspection_id):
     if path is None:
         return None
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def list_inspections(limit=50):
+    """Saved inspections, newest first: id, page and scan details, without the elements."""
+    if not INSPECTIONS_DIR.is_dir():
+        return []
+    files = sorted(INSPECTIONS_DIR.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+    found = []
+    for path in files[:limit]:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        found.append({
+            "inspection_id": path.stem,
+            "url": data.get("url"),
+            "title": data.get("title"),
+            "scanned_at": data.get("scanned_at"),
+            "element_count": data.get("element_count"),
+            "has_screenshot": data.get("has_screenshot", False),
+        })
+    return found
+
+
+def save_run_file(run_id, test_name, extension, b64):
+    """Save a run's screenshot or video (base64 from the runner). Returns its file name."""
+    name = f"{re.sub(r'[^A-Za-z0-9_]+', '_', test_name)}.{extension}"
+    folder = RUNS_DIR / str(int(run_id))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(base64.b64decode(b64))
+    return name
+
+
+def run_file_path(run_id, name):
+    """Path of a saved run file, or None if the name is unsafe or unknown."""
+    if not RUN_FILE.fullmatch(name):
+        return None
+    path = RUNS_DIR / str(int(run_id)) / name
+    return path if path.is_file() else None
 
 
 def screenshot_path(inspection_id):

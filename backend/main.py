@@ -3,6 +3,7 @@
 Start it with:  uv run uvicorn backend.main:app --port 8000
 Then open http://localhost:8000
 """
+import ast
 import json
 
 import httpx
@@ -11,11 +12,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend import codegen, db, plan_design
+from backend import codegen, db, plan_design, run_review
 from backend.code_check import check_code
 from backend.config import FRONTEND_DIR, OLLAMA_MODEL, RUNNER_URL
 from backend.model_client import ModelError, ask_model
-from backend.storage import load_inspection, log_model_call, save_inspection, screenshot_path
+from backend.storage import (
+    list_inspections, load_inspection, log_model_call, run_file_path, save_inspection,
+    save_run_file, screenshot_path,
+)
 
 app = FastAPI(title="Web Testing Assistant")
 db.init_db()
@@ -51,6 +55,24 @@ class GenerateRequest(BaseModel):
 
 class ApproveRequest(BaseModel):
     version: int
+    acknowledge_changes: bool = False  # the tester saw the intent changes since the last approval
+
+
+class RunRequest(BaseModel):
+    page_object_version: int
+    tests_version: int
+    tests: list[str] | None = None  # test function names; None = all
+
+
+class ReviewRequest(BaseModel):
+    note: str | None = None
+
+
+class ReviseRequest(BaseModel):
+    feedback: str
+
+
+RUN_TIMEOUT_S = 120
 
 
 @app.post("/api/inspect")
@@ -73,6 +95,29 @@ def inspect(req: InspectRequest):
 
     result = response.json()
     return {"inspection_id": save_inspection(result), **result}
+
+
+@app.get("/api/inspections")
+def inspections():
+    """Saved inspections, newest first, each with its newest plan's status (Recent inspections)."""
+    found = list_inspections()
+    plans = {}
+    for plan in db.list_plans():  # newest first
+        plans.setdefault(plan["inspection_id"], plan)
+    for item in found:
+        plan = plans.get(item["inspection_id"])
+        item["plan"] = plan and {"id": plan["id"], "status": plan["status"], "goal": plan["goal"],
+                                 "approved_version": plan["approved_version"]}
+    return found
+
+
+@app.get("/api/inspections/{inspection_id}")
+def get_inspection(inspection_id: str):
+    """One saved inspection, as /api/inspect returned it, to reopen it in the UI."""
+    inspection = load_inspection(inspection_id)
+    if inspection is None:
+        raise HTTPException(status_code=404, detail="Inspection not found.")
+    return {"inspection_id": inspection_id, **inspection}
 
 
 @app.get("/api/inspections/{inspection_id}/screenshot")
@@ -157,10 +202,22 @@ def _plan_problems(plan, version):
 
 
 def _version_with_problems(plan, version):
-    """A saved version, plus its validation when it is a plan version."""
+    """A saved version, plus its validation when it is a plan version, and the intent
+    changes since the last approved version (empty when it is that version)."""
     if version["kind"] != "plan":
         return version
-    return {**version, **_plan_problems(plan, version)}
+    return {**version, **_plan_problems(plan, version), "changes": _changes_since_approval(plan, version)}
+
+
+def _changes_since_approval(plan, version):
+    approved = plan.get("approved_version")
+    if not approved or approved == version["version"]:
+        return []
+    old = _approved_cases(plan, approved)
+    new, _ = plan_design.parse_plan_content(version["content"])
+    if old is None or new is None:
+        return []
+    return run_review.intent_changes(old, new)
 
 
 def _approved_cases(plan, version):
@@ -292,6 +349,13 @@ def approve_plan(plan_id: int, req: ApproveRequest):
             "message": "The plan can't be approved yet: fix the errors and confirm or answer what is open.",
             **checked,
         })
+    changes = _changes_since_approval(plan, latest)
+    if changes and not req.acknowledge_changes:
+        raise HTTPException(status_code=409, detail={
+            "message": f"This version changes what the tests do or check ({len(changes)} change(s) "
+                       f"since version {plan['approved_version']} was approved). Review and confirm them.",
+            "changes": changes,
+        })
     return db.approve_plan(plan_id, req.version)
 
 
@@ -389,6 +453,173 @@ def restore(plan_id: int, kind: str, version: int):
     if kind == "plan":
         return _version_with_problems(plan, restored)
     return {**restored, "code": _code_state(db.get_plan(plan_id))}
+
+
+# ---------- runs (Phase 2, Step 4) ----------
+
+def _test_names(source):
+    """Test function names in a tests file (top level, test_*)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    return [n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith("test")]
+
+
+def _run_or_404(run_id):
+    run = db.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found.")
+    return run
+
+
+def _result_or_404(run, test_name):
+    result = next((r for r in run["results"] if r["test_name"] == test_name), None)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Result not found.")
+    return result
+
+
+@app.post("/api/plans/{plan_id}/runs")
+def run_plan(plan_id: int, req: RunRequest):
+    """Gate G2: approve and run exactly these code versions in the runner (headless).
+
+    Only the newest code, ready (no errors) and belonging to the approved plan, can run.
+    The run is recorded before it starts; results, screenshots and videos are saved after.
+    """
+    plan = _plan_or_404(plan_id)
+    code = _code_state(plan)
+    if code is None:
+        raise HTTPException(status_code=409, detail="Generate the code first.")
+    if (req.page_object_version, req.tests_version) != (code["page_object_version"], code["tests_version"]):
+        raise HTTPException(status_code=409, detail=(
+            f"Only the newest code can run: page object v{code['page_object_version']}, "
+            f"tests v{code['tests_version']}."))
+    if code["stale"]:
+        raise HTTPException(status_code=409, detail="The code is out of date: approve the plan and generate it again.")
+    if not code["ready"]:
+        raise HTTPException(status_code=409, detail={
+            "message": "The code has errors: fix them in the Code tab first.",
+            "problems": code["problems"], "summary": code["summary"]})
+
+    page_object = db.get_version(plan_id, "page_object", req.page_object_version)["content"]
+    tests = db.get_version(plan_id, "tests", req.tests_version)["content"]
+    names = _test_names(tests)
+    if req.tests is not None:
+        unknown = [t for t in req.tests if t not in names]
+        if unknown or not req.tests:
+            raise HTTPException(status_code=400, detail=(
+                f"Unknown tests: {', '.join(unknown)}." if unknown else "Select at least one test."))
+    inspection = load_inspection(plan["inspection_id"])
+    if inspection is None:
+        raise HTTPException(status_code=404, detail="Inspection not found.")
+    cls = next(n.name for n in ast.parse(page_object).body if isinstance(n, ast.ClassDef))
+    case_of = {name: case_id for case_id, name in code["tests_by_case"].items()}
+
+    run = db.create_run(plan_id, req.page_object_version, req.tests_version,
+                        target=inspection["url"], selected=req.tests)
+    db.start_run(run["id"])
+    try:
+        response = httpx.post(f"{RUNNER_URL}/run", json={
+            "page_object": page_object, "module": codegen.module_name(cls), "tests": tests,
+            "target_url": inspection["url"], "selected": req.tests, "timeout_s": RUN_TIMEOUT_S,
+        }, timeout=RUN_TIMEOUT_S + 60)
+    except httpx.ConnectError:
+        db.finish_run(run["id"], "error", error="Runner is not running (port 8001).")
+        raise HTTPException(status_code=502, detail="Runner is not running (port 8001).")
+    except httpx.TimeoutException:
+        db.finish_run(run["id"], "error", error="The runner took too long to respond.")
+        raise HTTPException(status_code=504, detail="The runner took too long to respond.")
+    if response.status_code != 200:
+        detail = response.json().get("detail", "Runner error")
+        db.finish_run(run["id"], "error", error=str(detail))
+        raise HTTPException(status_code=response.status_code, detail=detail)
+
+    body = response.json()
+    for r in body["results"]:
+        name = r["test_name"]
+        db.add_run_result(
+            run["id"], name, r["outcome"], r.get("duration_s"), r.get("message"),
+            screenshot=save_run_file(run["id"], name, "png", r["screenshot"]) if r.get("screenshot") else None,
+            case_id=case_of.get(name), details=r.get("details"),
+            video=save_run_file(run["id"], name, "webm", r["video"]) if r.get("video") else None,
+        )
+    error = body.get("error")
+    if error and body.get("output"):
+        error += "\n\n" + body["output"]
+    return db.finish_run(run["id"], "error" if body.get("error") else "finished",
+                         body.get("duration_s"), error, body.get("blocked"))
+
+
+@app.get("/api/plans/{plan_id}/runs")
+def list_runs(plan_id: int):
+    """The plan's runs, newest first, with pass/fail counts."""
+    _plan_or_404(plan_id)
+    return db.list_runs(plan_id)
+
+
+@app.get("/api/runs/{run_id}")
+def get_run(run_id: int):
+    return _run_or_404(run_id)
+
+
+@app.get("/api/runs/{run_id}/files/{name}")
+def run_file(run_id: int, name: str):
+    """A screenshot (.png) or video (.webm) of one test in a run."""
+    path = run_file_path(run_id, name)
+    if path is None:
+        raise HTTPException(status_code=404, detail="File not found.")
+    return FileResponse(path, media_type="video/webm" if name.endswith(".webm") else "image/png")
+
+
+@app.post("/api/runs/{run_id}/results/{test_name}/review")
+def review_result(run_id: int, test_name: str, req: ReviewRequest):
+    """The tester confirms a failure is a real bug in the page: the test stays as it is."""
+    run = _run_or_404(run_id)
+    result = _result_or_404(run, test_name)
+    if result["outcome"] not in ("failed", "error"):
+        raise HTTPException(status_code=409, detail="Only a failed test can be marked as a real failure.")
+    return db.review_result(run_id, test_name, "real_failure", (req.note or "").strip() or None)
+
+
+@app.post("/api/runs/{run_id}/results/{test_name}/revise")
+def revise_from_feedback(run_id: int, test_name: str, req: ReviseRequest):
+    """The tester says the test is wrong: the model revises its case into a new plan draft.
+
+    Nothing changes until the tester confirms the intent changes and approves the plan (G1),
+    the code is generated again (Step 3) and the rerun is approved (G2).
+    """
+    feedback = req.feedback.strip()
+    if not feedback:
+        raise HTTPException(status_code=400, detail="Write what should change.")
+    run = _run_or_404(run_id)
+    result = _result_or_404(run, test_name)
+    if not result["case_id"]:
+        raise HTTPException(status_code=409, detail="This test doesn't belong to a test case.")
+    plan = _plan_or_404(run["plan_id"])
+    latest = db.latest_version(plan["id"], "plan")
+    content, _ = plan_design.parse_plan_content(latest["content"]) if latest else (None, None)
+    inspection = load_inspection(plan["inspection_id"])
+    if content is None or inspection is None:
+        raise HTTPException(status_code=409, detail="The plan or its inspection can't be read.")
+
+    log = {"purpose": "run_revise", "plan_id": plan["id"], "run_id": run_id, "case_id": result["case_id"],
+           "inspection_id": plan["inspection_id"]}
+    try:
+        revised, reasons, usage = run_review.revise_case(content, result["case_id"], result, feedback,
+                                                         inspection, run_id)
+    except LookupError as err:
+        raise HTTPException(status_code=409, detail=str(err))
+    except ModelError as err:
+        if getattr(err, "usage", None):
+            log_model_call({**log, **err.usage, "error": str(err)})
+        raise HTTPException(status_code=err.status_code, detail=str(err))
+
+    saved = db.save_version(plan["id"], "plan", json.dumps(revised, indent=2, ensure_ascii=False),
+                            source="model", note=f"Revised from feedback on run #{run_id} ({result['case_id']})")
+    db.review_result(run_id, test_name, "revised", feedback)
+    log_model_call({**log, "version": saved["version"], **usage})
+    return {**_version_with_problems(db.get_plan(plan["id"]), saved), "reasons": reasons, "usage": usage}
 
 
 # Must come after the API routes, so it only serves files for other paths.

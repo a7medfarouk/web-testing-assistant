@@ -161,6 +161,7 @@ function updateCodeStage(plan, code) {
   const open = plan && ((plan.status === "approved" && plan.approved_version) || code);
   btn.disabled = !open;
   btn.title = open ? "Generate and review the test code" : "Approve a test plan first";
+  updateRunStage(plan, code); // in run.js
 }
 
 // ---------- loading ----------
@@ -200,6 +201,7 @@ async function loadCode() {
   editor.setAll();
   renderCode();
   editor.show(codeUI.active);
+  updateRunStage(body, body.code); // in run.js
 }
 
 // ---------- actions ----------
@@ -342,7 +344,7 @@ function renderCodeChecks() {
     hint.textContent = dirty
       ? "Save your edits to check them."
       : code.ready
-        ? "All checks passed. Running the tests needs your approval (gate G2) in the Run stage, coming in Step 4."
+        ? "All checks passed. Next: approve and run the tests (gate G2) in the Run tab."
         : "Fix the errors (click one to jump to its line), then save.";
   }
 
@@ -356,6 +358,7 @@ function renderCodeChecks() {
     item.append(el("b", "", p.level === "error" ? "Error" : "Warning"));
     if (where) item.append(el("span", "where", where));
     item.append(el("span", "", p.message));
+    if (p.hint) item.append(el("code", "hint", p.hint));
     if (p.file && p.line) {
       item.classList.add("clickable");
       item.tabIndex = 0;

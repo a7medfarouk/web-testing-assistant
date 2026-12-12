@@ -43,6 +43,21 @@ The backend never touches the target page. It only talks to the runner, the mode
 16. Both files are checked (`backend/code_check.py`). If the tests have errors, the model gets one fix attempt with the error list. Both files are saved as new versions, linked to the plan version they came from.
 17. The tester reviews and edits the code. Each save is a new version, checked again. The code is **ready to run** when there are no errors and it belongs to the currently approved plan. Details: `docs/phase2-step3-code-generation.md`.
 
+### Execution and review (Phase 2, Step 4)
+
+18. On the **Run** screen the tester ticks tests and clicks **Approve and run (G2)** (`POST /api/plans/{id}/runs`). The backend checks the code again (newest versions, ready, not stale) and records the run with the exact code versions before anything runs.
+19. The backend sends the code to the runner (`POST /run`). The runner writes it into a fresh temporary folder with its own `conftest.py`, then runs `python -I -m pytest` headless in a separate process group:
+    - minimal environment;
+    - page loads limited to the target host;
+    - a 120 s timeout;
+    - a screenshot and video of every test.
+    It returns the JUnit results.
+20. The backend saves results, screenshots and videos (`data/runs/`) and shows them. Test time is shown apart from model time.
+21. **Feedback** on a failed test:
+    - **real bug:** marked, the test is unchanged;
+    - **test is wrong:** the model revises that case from the feedback and the failure output (`backend/run_review.py`), as a new plan draft. The expected results' basis is checked against the run output and the feedback.
+22. Approving a plan version that changes what the tests do or check (compared with the last approved version) needs the tester to confirm the listed changes. Then the code is regenerated (13–17), and the tester approves the rerun (G2) of all or only the affected tests. Details: `docs/phase2-step4-execution.md`.
+
 ## What the inspection contains
 
 For every interactive element (links, buttons, inputs, selects, textareas, elements with ARIA roles, open shadow DOM):
@@ -78,7 +93,8 @@ In Phase 1 the tester controls every step: nothing runs unless they click **Insp
 The diagram shows three approval gates for Phase 2:
 
 - **G1 (built in Step 2):** the tester approves a specific version of the test plan before code is generated. Approval is refused while the plan has errors, unanswered questions or unconfirmed assumptions, and any later edit sends the plan back to draft.
-- **G2:** the tester approves before generated tests are run. Step 3 prepares it: code can only be approved for a run when its checks pass and it belongs to the currently approved plan.
+- **G2 (built in Step 4):** the tester approves before generated tests are run. Only the newest code, with no check errors and belonging to the currently approved plan, can be approved, and the run records exactly which versions were approved. Each rerun needs its own approval.
+- **Intent changes (Step 4):** approving a plan version that removes, loosens or changes what the approved tests check needs an explicit confirmation of the listed changes, so a test is never weakened to make it pass without the tester seeing it.
 - **G3:** the tester approves before any repair to a test is applied.
 
 ## How later phases use the inspection data
@@ -86,7 +102,7 @@ The diagram shows three approval gates for Phase 2:
 Every inspection is saved, so later steps can refer to what was actually observed:
 
 - **Test design and code generation:** test cases refer to element ids from the saved inspection. The generated page object uses their unique, stable locators exactly as observed, and every locator is checked against the inspection before anything runs.
-- **Execution:** the runner will run approved tests in its own process, with the page as the only target.
+- **Execution:** the runner runs approved tests in its own process (headless, temporary folder, minimal environment, timeout), and page loads may only go to the inspected page's host. In Docker the runner is a separate non-root container without the data volume; run locally, it is a normal process of the user, with the same per-run limits.
 - **Maintenance:** a rescan will be compared with the saved inspection to find changed or missing locators and propose repairs, which the tester approves (G3).
 - **Storage:** inspections stay as JSON files. Phase 2 adds SQLite (`backend/db.py`) with four tables: `plans`, `artifact_versions` (every version of the test plan, page object and tests, never overwritten), `runs` and `run_results`. Restoring a version saves it again as the newest version, so history is never lost. See `docs/phase2-step1-storage.md`.
 
@@ -99,6 +115,8 @@ Every inspection is saved, so later steps can refer to what was actually observe
 - **Test design calls (Phase 2):** JSON-schema output, `num_ctx` 8192, one retry on unreadable JSON, at most 6 cases. Measured with `qwen2.5-coder:7b` on the Login Portal (4 elements): about 12–19 s per design or refine call, 650–1,050 prompt tokens, 300–350 output tokens (a 6-case reply took 45 s).
 - **Code generation calls (Phase 2):** same settings, plus at most one fix attempt. Measured with `qwen2.5-coder:7b` on an Apple M1 Pro: 5–16 s per call, 740–970 prompt tokens and 120–330 output tokens for 1–3 cases; a fix attempt adds about 1,350 prompt tokens and 14 s. In 5 of 6 live generations the code passed the checks first time.
 - **Runner:** the scan stops at 300 elements, text and labels are cut at 80 characters, and the runner waits up to 5 s for the page to go idle. The backend waits up to 120 s for the runner.
+- **Revision calls (Phase 2, Step 4):** about 1,180 prompt / 240 output tokens and 15 s for one case.
+- **Test runs:** headless Chromium; about 2–7 s per Login Portal test (13 s for two failing tests, which wait for their 5 s check timeouts). Screenshots are about 10–13 KB and videos 20–100 KB per test.
 - **Not covered yet:** iframes are not inspected, and the model may ignore part of a very large prompt because of its context size.
 
 ## Run modes

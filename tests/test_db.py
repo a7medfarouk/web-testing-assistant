@@ -118,10 +118,10 @@ def test_runs_and_results():
     db.add_run_result(run["id"], "test_logout", "passed", 0.8)
     results = db.get_run(run["id"])["results"]
     assert [r["test_name"] for r in results] == ["test_login", "test_logout"]
-    assert results[0] == {
+    assert {k: results[0][k] for k in ("test_name", "outcome", "duration_s", "message", "screenshot")} == {
         "test_name": "test_login", "outcome": "failed", "duration_s": 1.5,
         "message": "AssertionError", "screenshot": "shot.png",
-    }
+    }  # Step 4 added more columns (case_id, details, video, review, ...)
     assert db.get_run(999) is None
 
 
@@ -242,3 +242,49 @@ def test_init_db_upgrades_an_old_versions_table(tmp_path, monkeypatch):
     assert saved["source"] == "generator" and saved["plan_version"] == 1
     with pytest.raises(ValueError):
         db.save_version(1, "tests", "x", source="robot")
+
+
+# ---------- Step 4: runs ----------
+
+def test_run_lifecycle_and_review():
+    plan = db.create_plan("insp")
+    db.save_version(plan["id"], "page_object", "po")
+    db.save_version(plan["id"], "tests", "t")
+    run = db.create_run(plan["id"], 1, 1, target="https://x.test/", selected=["test_a"])
+    assert run["status"] == "approved" and run["selected"] == ["test_a"] and run["blocked"] == []
+    assert db.start_run(run["id"])["status"] == "running"
+    db.add_run_result(run["id"], "test_a", "failed", 1.0, "boom", "test_a.png", case_id="TC1",
+                      details="trace", video="test_a.webm")
+    done = db.finish_run(run["id"], "finished", 2.5, blocked=["https://evil.test/"])
+    assert done["status"] == "finished" and done["blocked"] == ["https://evil.test/"] and done["duration_s"] == 2.5
+    result = done["results"][0]
+    assert (result["case_id"], result["details"], result["video"]) == ("TC1", "trace", "test_a.webm")
+
+    reviewed = db.review_result(run["id"], "test_a", "real_failure", "known bug")
+    assert reviewed["review"] == "real_failure" and reviewed["reviewed_at"]
+    with pytest.raises(ValueError):
+        db.review_result(run["id"], "test_a", "ignore")
+    with pytest.raises(LookupError):
+        db.review_result(run["id"], "test_b", "revised")
+    with pytest.raises(ValueError):
+        db.finish_run(run["id"], "running")
+    assert db.list_runs(plan["id"])[0]["failed"] == 1
+
+
+def test_init_db_adds_run_columns_to_an_old_database(tmp_path, monkeypatch):
+    path = tmp_path / "old.db"
+    monkeypatch.setattr(db, "DB_PATH", path)
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        CREATE TABLE runs (id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL, page_object_version INTEGER NOT NULL,
+            tests_version INTEGER NOT NULL, status TEXT NOT NULL, approved_at TEXT NOT NULL,
+            started_at TEXT, finished_at TEXT, duration_s REAL);
+        CREATE TABLE run_results (id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL, test_name TEXT NOT NULL,
+            outcome TEXT NOT NULL, duration_s REAL, message TEXT, screenshot TEXT);
+        INSERT INTO runs VALUES (1, 1, 1, 1, 'finished', 'now', NULL, NULL, 1.0);
+        INSERT INTO run_results VALUES (1, 1, 'test_a', 'passed', 1.0, NULL, NULL);
+    """)
+    conn.close()
+    db.init_db()
+    run = db.get_run(1)
+    assert run["target"] is None and run["results"][0]["review"] is None

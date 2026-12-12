@@ -120,6 +120,7 @@ async function openPlan() {
     inspectionId: data.inspection_id, plan: null, version: null, draft: null,
     dirty: false, usage: null,
   });
+  updateCodeStage(null, null); // in code.js: locked until this inspection's plan says otherwise
   $("plan-page").textContent = `${data.title || "(untitled page)"} · ${data.elements.length} elements`;
   $("plan-goal").value = goalInput.value.trim();
   $("plan-reqs").value = "";
@@ -246,7 +247,7 @@ async function approvePlan() {
   try {
     await api(`/api/plans/${planUI.plan.id}/approve`, {
       method: "POST",
-      body: JSON.stringify({ version: planUI.version.version }),
+      body: JSON.stringify({ version: planUI.version.version, acknowledge_changes: $("plan-ack").checked }),
     });
     await loadPlan(planUI.plan.id);
     setStatus(`Plan version ${planUI.version.version} approved.`);
@@ -375,7 +376,8 @@ function expectedRow(caseObj, exp, index) {
       }, "Choose element")
     : el("span", "spacer muted", "whole page"));
   row.append(needsValue
-    ? textBox(exp.value, "expected text", (v) => { exp.value = v; markDirty(); })
+    ? textBox(exp.value, exp.check === "element_value" ? "empty = the field is empty" : "expected text",
+        (v) => { exp.value = v; markDirty(); })
     : el("span", "spacer"));
   const basis = selectBox(BASES.map((b) => [b, b]), exp.basis, (v) => {
     exp.basis = v;
@@ -490,6 +492,7 @@ function renderApproval() {
     summaryEl.hidden = true;
     approve.disabled = true;
     hint.textContent = "";
+    $("plan-changes").hidden = true;
   } else {
     const approved = plan.status === "approved" && plan.approved_version === v.version;
     badge.className = "plan-badge " + (approved ? "approved" : "draft");
@@ -503,7 +506,10 @@ function renderApproval() {
       el("li", s.warnings ? "warning" : "ok", `${s.warnings} warning${s.warnings === 1 ? "" : "s"}`)
     );
     summaryEl.hidden = false;
-    approve.disabled = planUI.busy || planUI.dirty || approved || !s.can_approve;
+    const changes = approved ? [] : v.changes || [];
+    renderPlanChanges(changes, v.version);
+    const needsAck = changes.length > 0 && !$("plan-ack").checked;
+    approve.disabled = planUI.busy || planUI.dirty || approved || !s.can_approve || needsAck;
     hint.textContent = approved
       ? "Approved. Next: generate the code in the Code tab. Any change makes a new draft version that needs approval again."
       : planUI.dirty
@@ -511,6 +517,9 @@ function renderApproval() {
         : s.can_approve
           ? "Ready: approving records exactly this version."
           : "Fix the errors and answer or confirm what's open (marked in yellow) to approve.";
+    if (!approved && s.can_approve && !planUI.dirty && needsAck) {
+      hint.textContent = "Review the changes above and confirm them to approve.";
+    }
   }
 
   const u = planUI.usage;
@@ -521,6 +530,22 @@ function renderApproval() {
       ` · Prompt tokens: ${u.prompt_tokens} · Output tokens: ${u.output_tokens}` +
       ` · Response time: ${u.response_time_s}s` + (u.attempts > 1 ? ` · ${u.attempts} attempts` : "");
   }
+}
+
+// Intent changes since the last approved version (Step 4). Approval needs them confirmed.
+let planAckVersion = null;
+function renderPlanChanges(changes, version) {
+  const box = $("plan-changes");
+  box.hidden = changes.length === 0;
+  if (planAckVersion !== version) {
+    $("plan-ack").checked = false; // a new version needs a new confirmation
+    planAckVersion = version;
+  }
+  $("plan-changes-list").replaceChildren(...changes.map((c) => {
+    const li = el("li", c.weakens ? "weakens" : "", `${c.case}: ${c.message}`);
+    if (c.weakens) li.title = "This removes or loosens something the approved tests checked.";
+    return li;
+  }));
 }
 
 // ---------- page preview ----------
@@ -573,6 +598,7 @@ $("design-btn").addEventListener("click", () => design(false));
 $("refine-btn").addEventListener("click", () => design(true));
 $("save-plan").addEventListener("click", savePlan);
 $("approve-btn").addEventListener("click", approvePlan);
+$("plan-ack").addEventListener("change", renderApproval);
 $("add-case").addEventListener("click", () => {
   planUI.draft.cases.push({
     id: nextCaseId(),
