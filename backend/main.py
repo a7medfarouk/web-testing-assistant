@@ -11,8 +11,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend import db, plan_design
-from backend.config import FRONTEND_DIR, RUNNER_URL
+from backend import codegen, db, plan_design
+from backend.code_check import check_code
+from backend.config import FRONTEND_DIR, OLLAMA_MODEL, RUNNER_URL
 from backend.model_client import ModelError, ask_model
 from backend.storage import load_inspection, log_model_call, save_inspection, screenshot_path
 
@@ -162,17 +163,54 @@ def _version_with_problems(plan, version):
     return {**version, **_plan_problems(plan, version)}
 
 
+def _approved_cases(plan, version):
+    """The test cases of one plan version, in the stored shape."""
+    found = db.get_version(plan["id"], "plan", version)
+    content, _ = plan_design.parse_plan_content(found["content"]) if found else (None, None)
+    return content
+
+
+def _code_state(plan):
+    """The newest code, checked against the approved plan it came from.
+
+    stale: the plan changed or was approved again since the code was generated.
+    ready: both files exist, the checks found no errors and the code isn't stale.
+    """
+    page_object = db.latest_version(plan["id"], "page_object")
+    tests = db.latest_version(plan["id"], "tests")
+    if page_object is None and tests is None:
+        return None
+    plan_version = (tests or page_object)["plan_version"]
+    stale = not (plan["status"] == "approved" and plan["approved_version"] == plan_version)
+    state = {"plan_version": plan_version, "stale": stale,
+             "page_object_version": page_object and page_object["version"],
+             "tests_version": tests and tests["version"]}
+    inspection = load_inspection(plan["inspection_id"])
+    cases = _approved_cases(plan, plan_version) if plan_version else None
+    if inspection is None or cases is None or page_object is None or tests is None:
+        missing = ("The plan's inspection file is missing." if inspection is None
+                   else "This code isn't linked to an approved plan version: generate the code."
+                   if cases is None
+                   else "Both files are needed: generate the code again.")
+        problems = [{"level": "error", "file": None, "line": None, "message": missing, "case": None}]
+        return {**state, "problems": problems, "summary": {"errors": 1, "warnings": 0},
+                "locators": [], "tests_by_case": {}, "ready": False}
+    checked = check_code(page_object["content"], tests["content"], cases, inspection)
+    return {**state, **checked, "ready": checked["ready"] and not stale}
+
+
 @app.get("/api/plans/{plan_id}")
 def get_plan(plan_id: int):
     """A plan with the latest version of each artifact (None where there is none yet).
 
-    The latest plan version also carries its validation problems.
+    The latest plan version also carries its validation problems, and "code" has the
+    checks of the newest code (None before any code was generated).
     """
     plan = _plan_or_404(plan_id)
     latest = {kind: db.latest_version(plan_id, kind) for kind in db.KINDS}
     if latest["plan"] is not None:
         latest["plan"] = _version_with_problems(plan, latest["plan"])
-    return {**plan, "latest": latest}
+    return {**plan, "latest": latest, "code": _code_state(plan)}
 
 
 @app.post("/api/plans/{plan_id}/versions")
@@ -180,7 +218,8 @@ def save_version(plan_id: int, req: VersionRequest):
     """Save a new version of the test cases or the code, written by the tester.
 
     Plan versions are validated and come back with their problems. A new plan version
-    sends the plan back to draft.
+    sends the plan back to draft. Code versions keep the plan version the code came from
+    and come back with the checks of the newest code.
     """
     plan = _plan_or_404(plan_id)
     _check_kind(req.kind)
@@ -189,8 +228,13 @@ def save_version(plan_id: int, req: VersionRequest):
         content = plan_design.normalize_plan(content)
     if not isinstance(content, str):
         content = json.dumps(content, indent=2, ensure_ascii=False)
-    saved = db.save_version(plan_id, req.kind, content, source="tester", note=req.note)
-    return _version_with_problems(plan, saved)
+    if req.kind == "plan":
+        saved = db.save_version(plan_id, "plan", content, source="tester", note=req.note)
+        return _version_with_problems(plan, saved)
+    current = _code_state(plan)
+    saved = db.save_version(plan_id, req.kind, content, source="tester", note=req.note,
+                            plan_version=current["plan_version"] if current else None)
+    return {**saved, "code": _code_state(db.get_plan(plan_id))}
 
 
 @app.post("/api/plans/{plan_id}/generate")
@@ -251,6 +295,58 @@ def approve_plan(plan_id: int, req: ApproveRequest):
     return db.approve_plan(plan_id, req.version)
 
 
+@app.post("/api/plans/{plan_id}/code")
+def generate_code(plan_id: int):
+    """Step 3: generate the page object (plain code) and the tests (model) from the approved plan.
+
+    Only the newest plan version, once approved, can be turned into code. If the model's
+    tests fail the checks, the model gets one attempt to fix them. Both files are saved as
+    new versions either way, so the history shows exactly what was generated.
+    """
+    plan = _plan_or_404(plan_id)
+    if plan["status"] != "approved" or plan["approved_version"] is None:
+        raise HTTPException(status_code=409, detail="Approve the test plan before generating code.")
+    inspection = load_inspection(plan["inspection_id"])
+    if inspection is None:
+        raise HTTPException(status_code=404, detail="Inspection not found.")
+    version = plan["approved_version"]
+    cases = _approved_cases(plan, version)
+    if cases is None:
+        raise HTTPException(status_code=409, detail="The approved plan version can't be read.")
+
+    try:
+        page_object, meta = codegen.build_page_object(cases, inspection, plan["inspection_id"],
+                                                      plan_id, version)
+    except ValueError as err:
+        raise HTTPException(status_code=409, detail=str(err))
+    header = codegen.tests_header(cases, plan_id, version, meta, OLLAMA_MODEL)
+
+    def check(tests):
+        return [p for p in check_code(page_object, tests, cases, inspection)["problems"]
+                if p["file"] == "tests"]
+
+    log = {"plan_id": plan_id, "inspection_id": plan["inspection_id"], "plan_version": version,
+           "cases": len(cases["cases"])}
+    try:
+        tests, calls = codegen.generate_tests(cases, meta, header, check)
+    except ModelError as err:
+        if getattr(err, "usage", None):
+            log_model_call({**log, "purpose": "code_generate", **err.usage, "error": str(err)})
+        raise HTTPException(status_code=err.status_code, detail=str(err))
+    for call in calls:
+        log_model_call({**log, **call})
+
+    fixed = len(calls) > 1
+    saved_po = db.save_version(plan_id, "page_object", page_object, source="generator",
+                               note=f"Generated from plan version {version}", plan_version=version)
+    saved_tests = db.save_version(
+        plan_id, "tests", tests, source="model", plan_version=version,
+        note=f"Written by the model from plan version {version}"
+             + (" (after one fix attempt)" if fixed else ""))
+    return {"page_object": saved_po, "tests": saved_tests, "calls": calls,
+            "code": _code_state(db.get_plan(plan_id))}
+
+
 @app.get("/api/plans/{plan_id}/versions")
 def list_versions(plan_id: int, kind: str):
     """Version history of one artifact, oldest first."""
@@ -287,9 +383,12 @@ def restore(plan_id: int, kind: str, version: int):
     plan = _plan_or_404(plan_id)
     _check_kind(kind)
     try:
-        return _version_with_problems(plan, db.restore_version(plan_id, kind, version))
+        restored = db.restore_version(plan_id, kind, version)
     except LookupError as err:
         raise HTTPException(status_code=404, detail=str(err))
+    if kind == "plan":
+        return _version_with_problems(plan, restored)
+    return {**restored, "code": _code_state(db.get_plan(plan_id))}
 
 
 # Must come after the API routes, so it only serves files for other paths.

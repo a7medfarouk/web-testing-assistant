@@ -251,7 +251,7 @@ function renderReport(data) {
 // ---------- stages (Inspect, Plan, ...) ----------
 
 const stageButtons = document.querySelectorAll(".stage[data-stage]");
-const stageViews = { inspect: $("stage-inspect"), plan: $("stage-plan") };
+const stageViews = { inspect: $("stage-inspect"), plan: $("stage-plan"), code: $("stage-code") };
 
 function showStage(name) {
   for (const btn of stageButtons) {
@@ -262,6 +262,7 @@ function showStage(name) {
   }
   for (const [key, view] of Object.entries(stageViews)) view.hidden = key !== name;
   if (name === "plan") openPlan(); // in plan.js
+  if (name === "code") openCode(); // in code.js
 }
 
 for (const btn of stageButtons) {

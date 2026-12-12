@@ -154,6 +154,7 @@ async function loadPlan(planId) {
     $("plan-reqs").value = planUI.draft.requirements || "";
   }
   renderPlan();
+  updateCodeStage(plan, plan.code); // in code.js
 }
 
 function updateElementsPill() {
@@ -504,7 +505,7 @@ function renderApproval() {
     summaryEl.hidden = false;
     approve.disabled = planUI.busy || planUI.dirty || approved || !s.can_approve;
     hint.textContent = approved
-      ? "Approved. Any change makes a new draft version that needs approval again."
+      ? "Approved. Next: generate the code in the Code tab. Any change makes a new draft version that needs approval again."
       : planUI.dirty
         ? "Save your changes first."
         : s.can_approve

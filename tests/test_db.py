@@ -200,3 +200,45 @@ def test_init_db_adds_missing_columns_to_an_old_database(tmp_path, monkeypatch):
     db.init_db()  # running twice is fine
     plan = db.get_plan(1)
     assert plan["goal"] == "g" and plan["approved_version"] is None
+
+
+# ---------- Step 3: code versions ----------
+
+def test_code_versions_remember_their_plan_version():
+    plan = db.create_plan("insp")
+    db.save_version(plan["id"], "page_object", "po", source="generator", plan_version=3)
+    restored = db.restore_version(plan["id"], "page_object", 1)
+    assert restored["plan_version"] == 3 and restored["source"] == "restore"
+    assert db.list_versions(plan["id"], "page_object")[0]["plan_version"] == 3
+
+
+def test_init_db_upgrades_an_old_versions_table(tmp_path, monkeypatch):
+    """A Step 2 database (no 'generator' source, no plan_version) is rebuilt with every row kept."""
+    path = tmp_path / "old.db"
+    monkeypatch.setattr(db, "DB_PATH", path)
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        CREATE TABLE plans (id INTEGER PRIMARY KEY, inspection_id TEXT NOT NULL, goal TEXT,
+            status TEXT NOT NULL DEFAULT 'draft', approved_version INTEGER,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE artifact_versions (
+            id INTEGER PRIMARY KEY,
+            plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK (kind IN ('plan', 'page_object', 'tests')),
+            version INTEGER NOT NULL, content TEXT NOT NULL, note TEXT,
+            source TEXT NOT NULL CHECK (source IN ('model', 'tester', 'restore', 'repair')),
+            created_at TEXT NOT NULL, UNIQUE (plan_id, kind, version));
+        INSERT INTO plans VALUES (1, 'insp', 'g', 'approved', 1, 'now', 'now');
+        INSERT INTO artifact_versions VALUES (1, 1, 'plan', 1, '{}', 'n', 'model', 'now');
+        INSERT INTO artifact_versions VALUES (2, 1, 'tests', 1, 'code', NULL, 'tester', 'now');
+    """)
+    conn.close()
+
+    db.init_db()
+    db.init_db()  # running twice is fine
+    assert db.get_version(1, "plan", 1)["note"] == "n"
+    assert db.get_version(1, "tests", 1)["plan_version"] is None
+    saved = db.save_version(1, "page_object", "po", source="generator", plan_version=1)
+    assert saved["source"] == "generator" and saved["plan_version"] == 1
+    with pytest.raises(ValueError):
+        db.save_version(1, "tests", "x", source="robot")

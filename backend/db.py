@@ -12,10 +12,25 @@ from datetime import datetime, timezone
 from backend.config import DB_PATH
 
 KINDS = ("plan", "page_object", "tests")
-SOURCES = ("model", "tester", "restore", "repair")
+SOURCES = ("model", "tester", "restore", "repair", "generator")
 PLAN_STATUSES = ("draft", "approved")
 RUN_STATUSES = ("approved", "running", "finished", "error")
+# plan_version on a code version = the approved plan version the code was generated from.
 OUTCOMES = ("passed", "failed", "error", "skipped")
+
+# Kept apart so the Step 3 migration can rebuild the table with exactly these columns.
+ARTIFACT_VERSIONS_COLUMNS = """
+    id           INTEGER PRIMARY KEY,
+    plan_id      INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL CHECK (kind IN ('plan', 'page_object', 'tests')),
+    version      INTEGER NOT NULL,
+    content      TEXT NOT NULL,
+    note         TEXT,
+    source       TEXT NOT NULL CHECK (source IN ('model', 'tester', 'restore', 'repair', 'generator')),
+    plan_version INTEGER,
+    created_at   TEXT NOT NULL,
+    UNIQUE (plan_id, kind, version)
+""".strip("\n")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS plans (
@@ -29,15 +44,7 @@ CREATE TABLE IF NOT EXISTS plans (
 );
 
 CREATE TABLE IF NOT EXISTS artifact_versions (
-    id         INTEGER PRIMARY KEY,
-    plan_id    INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
-    kind       TEXT NOT NULL CHECK (kind IN ('plan', 'page_object', 'tests')),
-    version    INTEGER NOT NULL,
-    content    TEXT NOT NULL,
-    note       TEXT,
-    source     TEXT NOT NULL CHECK (source IN ('model', 'tester', 'restore', 'repair')),
-    created_at TEXT NOT NULL,
-    UNIQUE (plan_id, kind, version)
+ARTIFACT_VERSIONS_COLUMNS
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -61,7 +68,7 @@ CREATE TABLE IF NOT EXISTS run_results (
     message    TEXT,
     screenshot TEXT
 );
-"""
+""".replace("ARTIFACT_VERSIONS_COLUMNS", ARTIFACT_VERSIONS_COLUMNS)
 
 
 def _now():
@@ -92,13 +99,40 @@ MIGRATIONS = (("plans", "approved_version", "INTEGER"),)
 
 
 def init_db():
-    """Create the tables if they don't exist yet, and add any missing newer columns."""
+    """Create the tables if they don't exist yet, and bring older databases up to date."""
     with _connect() as conn:
         conn.executescript(SCHEMA)
         for table, column, sql_type in MIGRATIONS:
             columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
             if column not in columns:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
+        _upgrade_artifact_versions(conn)
+
+
+def _upgrade_artifact_versions(conn):
+    """Step 3: add the 'generator' source and the plan_version column.
+
+    SQLite can't change a CHECK constraint in place, so a table made before Step 3 is
+    rebuilt: renamed, created again with the new columns, every row copied, old one dropped.
+    """
+    sql = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'artifact_versions'"
+    ).fetchone()["sql"]
+    columns = [row["name"] for row in conn.execute("PRAGMA table_info(artifact_versions)")]
+    if "'generator'" in sql and "plan_version" in columns:
+        return
+    copied = ", ".join(columns)  # every old column; plan_version stays empty for old rows
+    conn.commit()
+    conn.executescript(f"""
+        BEGIN;
+        ALTER TABLE artifact_versions RENAME TO artifact_versions_old;
+        CREATE TABLE artifact_versions (
+{ARTIFACT_VERSIONS_COLUMNS}
+        );
+        INSERT INTO artifact_versions ({copied}) SELECT {copied} FROM artifact_versions_old;
+        DROP TABLE artifact_versions_old;
+        COMMIT;
+    """)
 
 
 # ---------- plans ----------
@@ -169,11 +203,12 @@ def approve_plan(plan_id, version):
 
 # ---------- versions ----------
 
-def save_version(plan_id, kind, content, source="tester", note=None):
+def save_version(plan_id, kind, content, source="tester", note=None, plan_version=None):
     """Add a new version of one artifact of a plan and return it.
 
     A new version of the test cases sends the plan back to draft: the tester has to
     approve again. approved_version keeps the last approved version for reference.
+    plan_version (code only): the approved plan version the code was generated from.
     """
     _check(kind, KINDS, "kind")
     _check(source, SOURCES, "source")
@@ -188,9 +223,9 @@ def save_version(plan_id, kind, content, source="tester", note=None):
         version = (latest or 0) + 1
         conn.execute(
             "INSERT INTO artifact_versions "
-            "(plan_id, kind, version, content, note, source, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (plan_id, kind, version, content, note, source, now),
+            "(plan_id, kind, version, content, note, source, plan_version, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (plan_id, kind, version, content, note, source, plan_version, now),
         )
         if kind == "plan":
             conn.execute("UPDATE plans SET status = 'draft', updated_at = ? WHERE id = ?", (now, plan_id))
@@ -225,7 +260,7 @@ def list_versions(plan_id, kind):
     _check(kind, KINDS, "kind")
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT version, note, source, created_at FROM artifact_versions "
+            "SELECT version, note, source, plan_version, created_at FROM artifact_versions "
             "WHERE plan_id = ? AND kind = ? ORDER BY version",
             (plan_id, kind),
         ).fetchall()
@@ -238,7 +273,8 @@ def restore_version(plan_id, kind, version):
     if old is None:
         raise LookupError("Version not found.")
     return save_version(
-        plan_id, kind, old["content"], source="restore", note=f"Restored from version {version}"
+        plan_id, kind, old["content"], source="restore", note=f"Restored from version {version}",
+        plan_version=old["plan_version"],
     )
 
 

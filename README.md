@@ -2,7 +2,7 @@
 
 A human-in-the-loop assistant that helps a tester inspect a web page, design test cases, generate Playwright code, run approved tests and maintain them when the page changes. Built for the *Generative AI for Software Testing* course project.
 
-**Current status: Phase 2, step 2 of 8.** Phase 1 (architecture and guided inspection) is submitted. Phase 2 has storage (step 1) and collaborative test design with approval gate G1 (step 2). Code generation, execution and maintenance come next. See [Status](#status) and [`docs/checklist.md`](docs/checklist.md).
+**Current status: Phase 2, step 3 of 8.** Phase 1 (architecture and guided inspection) is submitted. Phase 2 has storage (step 1), collaborative test design with approval gate G1 (step 2), and Page Object Model code generation with checks and review (step 3). Execution (gate G2) and maintenance come next. See [Status](#status) and [`docs/checklist.md`](docs/checklist.md).
 
 ## Architecture
 
@@ -101,12 +101,23 @@ After an inspection, open **Plan** in the stage bar:
 
 Details: [`docs/phase2-step2-test-design.md`](docs/phase2-step2-test-design.md).
 
+## Generating code (Code screen)
+
+Once the plan is approved, open **Code**:
+
+1. **Generate code.** The page object is built in plain code from the saved inspection, so every locator is one that was observed and found unique. The local model writes one pytest test per approved case, using only the page object. If the checks find errors in the model's tests, it gets one attempt to fix them.
+2. **Review.** The locators table shows which element each property stands for (hover a row to see it on the page). The editor (CodeMirror, or a plain editor when offline) has a tab per file, and each problem jumps to its line.
+3. **Edit and Save and check.** Every save is a new version and is checked again: syntax, allowed imports, no unsafe calls, locators against the inspection, tests use only the page object, and **intent**: every approved step and expected result is in the tests with its approved value. A weakened or removed assertion is an error.
+4. **Ready to run** means no errors and the code belongs to the currently approved plan. If the plan changes, the code is marked out of date until you approve the plan again and regenerate. Running the tests (gate G2) is step 4.
+
+Details: [`docs/phase2-step3-code-generation.md`](docs/phase2-step3-code-generation.md).
+
 ## Saved data
 
 Everything the assistant saves goes to `data/` (a mounted folder in Docker):
 
 - `data/inspections/<host>_<timestamp>.json`: every inspection, exactly as the runner returned it. The model only ever sees elements from these files.
-- `data/model_calls.jsonl`: one line per model call with the model, prompt and output tokens, and response time. Token counts come from Ollama. Test-design calls also record `purpose` (`plan_design` / `plan_refine`), the plan and version, and the number of attempts.
+- `data/model_calls.jsonl`: one line per model call with the model, prompt and output tokens, and response time. Token counts come from Ollama. Test-design calls also record `purpose` (`plan_design` / `plan_refine`), the plan and version, and the number of attempts. Code calls record `purpose` `code_generate` / `code_fix`, the plan version and how many errors were left after the call.
 - `data/inspections/<host>_<timestamp>.png`: the page screenshot taken during that inspection.
 - `data/assistant.db`: SQLite database, created on startup. Holds test plans, every version of the test cases and code (never overwritten, so versions can be compared and restored) and test runs. Not tracked in git. Details: [`docs/phase2-step1-storage.md`](docs/phase2-step1-storage.md).
 
@@ -129,14 +140,16 @@ uv run pytest      # runs tests/ with a temporary data folder; the real data/ is
 | Design document (`architecture.md`) | Done |
 | Storage for plans, versions and runs (SQLite + API) | Done (Phase 2, step 1) |
 | Collaborative test design: model-suggested cases, questions, editor, validation, approval G1 | Done (Phase 2, step 2) |
-| Playwright code, execution, maintenance, version UI | Phase 2, steps 3–6 |
+| Playwright code with POM: generated page object, model-written tests, checks, code review | Done (Phase 2, step 3) |
+| Execution (G2), maintenance, version UI | Phase 2, steps 4–6 |
 
 ## Project layout
 
 ```
 backend/    FastAPI app (main.py), config.py, model_client.py, storage.py (inspection files), db.py (SQLite),
-            plan_design.py (test case format, prompt, validation)
-frontend/   index.html, style.css, app.js (Inspect screen), plan.js (Plan screen)
+            plan_design.py (test case format, prompt, validation),
+            codegen.py (page object, test prompt), code_check.py (checks on the generated code)
+frontend/   index.html, style.css, app.js (Inspect screen), plan.js (Plan screen), code.js (Code screen)
 runner/     server.py (API), inspector.py (page inspection)
 ollama/     pull-model.sh, warmup.sh
 data/       saved inspections and the model usage log

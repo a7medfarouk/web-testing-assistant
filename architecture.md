@@ -35,6 +35,14 @@ The backend never touches the target page. It only talks to the runner, the mode
 11. The tester answers questions, edits cases and confirms assumptions. Each save is a new version, checked again. **Refine** sends the answers and the current cases back to the model.
 12. **Approve plan (G1)** (`POST /api/plans/{id}/approve`) is accepted only for the newest version, with no errors and nothing open. Any later change makes a new draft. Details: `docs/phase2-step2-test-design.md`.
 
+### Code generation (Phase 2, Step 3)
+
+13. On the **Code** screen the tester clicks **Generate code** (`POST /api/plans/{id}/code`). This only works for the approved, newest plan version.
+14. The backend builds the **page object** in plain code from the saved inspection: one property per element the plan uses, with its first unique, stable observed locator, and one method per action. The model is not involved.
+15. The model gets the approved cases, the page object's members and the check → assertion table, and writes one pytest function per case as JSON. The backend puts them under a fixed header (imports), so the model can't add imports.
+16. Both files are checked (`backend/code_check.py`). If the tests have errors, the model gets one fix attempt with the error list. Both files are saved as new versions, linked to the plan version they came from.
+17. The tester reviews and edits the code. Each save is a new version, checked again. The code is **ready to run** when there are no errors and it belongs to the currently approved plan. Details: `docs/phase2-step3-code-generation.md`.
+
 ## What the inspection contains
 
 For every interactive element (links, buttons, inputs, selects, textareas, elements with ARIA roles, open shadow DOM):
@@ -53,6 +61,14 @@ The report also has the page title, final URL, HTTP status, browser version, sca
 - The prompt tells the model to use only the given elements, not to invent locators or business rules, and to ask the tester when the goal is unclear.
 - Page content is data. The interface shows it with `textContent` (never as HTML), and the prompt tells the model to treat element text as data, not as instructions.
 - The model output is only shown to the tester. Nothing is executed in Phase 1.
+- **Generated code (Phase 2):** checked in plain code before it can run, after every generation, save and restore:
+  - syntax (`ast.parse`);
+  - only allowed imports;
+  - no `exec`, `eval`, `open`, `page.evaluate`, `.route`, dunder access and similar;
+  - every locator in the page object equals a locator the inspection observed and found unique (narrowing such as `.nth()` is refused);
+  - the page object's URL is the inspected page;
+  - tests use only the page object's members, with no `page.*`, locators, try/except or skips;
+  - **intent:** one test per approved case, the approved steps in order with their values, and every approved expected result asserted with its approved value. A weakened, reversed or removed assertion is an error, which is how the "don't weaken assertions" rule is enforced.
 - **Test plans (Phase 2):** every plan version, from the model or the tester, is checked in plain code against the saved inspection: element ids must exist and have a unique locator, actions and checks come from fixed lists, each case needs steps and checkable expected results. Every expected result has a `basis` (`observed`, `requirement` or `assumption`). The model's guesses, its open questions and its assumed business rules must be confirmed, answered or dismissed by the tester before approval. Where the model claims a basis it can't have (a "requirement" when none was given, an "observed" alert), the backend turns it into an assumption.
 
 ## Approval points
@@ -62,14 +78,14 @@ In Phase 1 the tester controls every step: nothing runs unless they click **Insp
 The diagram shows three approval gates for Phase 2:
 
 - **G1 (built in Step 2):** the tester approves a specific version of the test plan before code is generated. Approval is refused while the plan has errors, unanswered questions or unconfirmed assumptions, and any later edit sends the plan back to draft.
-- **G2:** the tester approves before generated tests are run.
+- **G2:** the tester approves before generated tests are run. Step 3 prepares it: code can only be approved for a run when its checks pass and it belongs to the currently approved plan.
 - **G3:** the tester approves before any repair to a test is applied.
 
 ## How later phases use the inspection data
 
 Every inspection is saved, so later steps can refer to what was actually observed:
 
-- **Test design and code generation:** tests will use the element ids and the unique, stable locators from the saved inspection. Locators will be checked against it before anything runs.
+- **Test design and code generation:** test cases refer to element ids from the saved inspection. The generated page object uses their unique, stable locators exactly as observed, and every locator is checked against the inspection before anything runs.
 - **Execution:** the runner will run approved tests in its own process, with the page as the only target.
 - **Maintenance:** a rescan will be compared with the saved inspection to find changed or missing locators and propose repairs, which the tester approves (G3).
 - **Storage:** inspections stay as JSON files. Phase 2 adds SQLite (`backend/db.py`) with four tables: `plans`, `artifact_versions` (every version of the test plan, page object and tests, never overwritten), `runs` and `run_results`. Restoring a version saves it again as the newest version, so history is never lost. See `docs/phase2-step1-storage.md`.
@@ -81,6 +97,7 @@ Every inspection is saved, so later steps can refer to what was actually observe
 - **Model settings:** temperature 0.2, no streaming, request timeout 300 s.
 - **Measured per call:** prompt tokens and output tokens (counted by Ollama) and response time, saved in `data/model_calls.jsonl`. Response time covers the model request only, not browser time.
 - **Test design calls (Phase 2):** JSON-schema output, `num_ctx` 8192, one retry on unreadable JSON, at most 6 cases. Measured with `qwen2.5-coder:7b` on the Login Portal (4 elements): about 12–19 s per design or refine call, 650–1,050 prompt tokens, 300–350 output tokens (a 6-case reply took 45 s).
+- **Code generation calls (Phase 2):** same settings, plus at most one fix attempt. Measured with `qwen2.5-coder:7b` on an Apple M1 Pro: 5–16 s per call, 740–970 prompt tokens and 120–330 output tokens for 1–3 cases; a fix attempt adds about 1,350 prompt tokens and 14 s. In 5 of 6 live generations the code passed the checks first time.
 - **Runner:** the scan stops at 300 elements, text and labels are cut at 80 characters, and the runner waits up to 5 s for the page to go idle. The backend waits up to 120 s for the runner.
 - **Not covered yet:** iframes are not inspected, and the model may ignore part of a very large prompt because of its context size.
 

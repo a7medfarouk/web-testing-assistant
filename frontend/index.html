@@ -13,7 +13,7 @@
       <nav class="stages" aria-label="Workflow stages">
         <button type="button" class="stage active" data-stage="inspect" aria-current="step">Inspect</button>
         <button type="button" class="stage" data-stage="plan" disabled title="Inspect a page first">Plan</button>
-        <button type="button" class="stage" disabled title="Coming next">Code</button>
+        <button type="button" class="stage" data-stage="code" disabled title="Approve a test plan first">Code</button>
         <button type="button" class="stage" disabled title="Coming next">Run</button>
         <button type="button" class="stage" disabled title="Coming next">Maintain</button>
       </nav>
@@ -179,7 +179,74 @@
     </section>
   </main>
 
+  <main id="stage-code" hidden>
+    <aside>
+      <section class="card">
+        <h2><span class="num">1</span>Generate code</h2>
+        <p id="code-plan" class="helper"></p>
+        <p class="helper">The page object is built from the inspection, so every locator is one that was observed. The model writes one test per approved case, using only the page object.</p>
+        <p id="code-stale" class="stale" hidden></p>
+        <button id="generate-code" type="button" class="primary">Generate code</button>
+        <p id="code-status" role="status"></p>
+        <div id="code-usage" class="usage" hidden></div>
+      </section>
+
+      <section class="card">
+        <h2><span class="num">2</span>Review the code</h2>
+        <div id="code-badge" class="plan-badge none">No code yet</div>
+        <ul id="code-summary" class="plan-summary" hidden></ul>
+        <p id="code-hint" class="helper"></p>
+      </section>
+
+      <section id="code-preview-card" class="card preview-card" hidden>
+        <div class="preview-head"><h2>Page</h2><span class="muted">Hover a locator to find its element</span></div>
+        <div id="code-shot-wrap" class="shot-wrap small">
+          <div class="shot">
+            <img id="code-shot" alt="Screenshot of the inspected page">
+            <div id="code-shot-boxes" class="shot-boxes"></div>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <section class="content">
+      <div id="code-empty" class="card empty">
+        <h2>No code yet</h2>
+        <p class="muted">Click <b>Generate code</b>. The code is checked before anything can run: syntax, allowed imports, locators against the inspection, and that every approved step and expected result is in the tests.</p>
+      </div>
+
+      <div id="code-body" hidden>
+        <section id="locators-card" class="card" hidden>
+          <h2>Locators in the page object</h2>
+          <p class="helper">Each one was observed during the inspection. Click a row to see it in the code.</p>
+          <div class="table-wrap">
+            <table id="locators" class="locators-table">
+              <thead><tr><th>Property</th><th>Element</th><th>Strategy</th><th>Checked</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+
+        <ul id="code-problems" class="problems code-problems" hidden></ul>
+
+        <section class="card editor-card">
+          <div class="file-tabs" role="tablist">
+            <button id="tab-page_object" type="button" class="file-tab" role="tab">Page object</button>
+            <button id="tab-tests" type="button" class="file-tab active" role="tab">Tests</button>
+            <span class="editor-actions">
+              <span id="code-dirty" class="muted" hidden>Unsaved changes</span>
+              <button id="save-code" type="button" class="primary" disabled>Save and check</button>
+            </span>
+          </div>
+          <div id="code-editor" class="code-editor"></div>
+          <p id="editor-kind" class="muted editor-kind"></p>
+        </section>
+      </div>
+    </section>
+  </main>
+
   <script src="app.js"></script>
   <script src="plan.js"></script>
+  <script src="code.js"></script>
 </body>
 </html>
