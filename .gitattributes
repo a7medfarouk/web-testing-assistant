@@ -1,1 +1,7 @@
+# Store text files with LF line endings in git; Windows checkouts get CRLF in the working tree.
+# This keeps edits from Windows and macOS from showing up as whole-file changes.
+* text=auto
 *.sh text eol=lf
+*.png binary
+*.webm binary
+*.pdf binary
