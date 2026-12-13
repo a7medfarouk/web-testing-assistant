@@ -33,8 +33,8 @@ let planHoverId = null;
 
 async function api(url, options = {}) {
   const response = await fetch(url, {
-    headers: { "Content-Type": "application/json" },
     ...options,
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -98,7 +98,7 @@ function elementOptions(current) {
 
 function setStatus(text, isError = false) {
   const node = $("plan-status");
-  node.className = isError ? "error" : "";
+  node.classList.toggle("error", isError); // keeps "working" (model progress bar)
   node.textContent = text;
 }
 
@@ -114,7 +114,12 @@ async function openPlan() {
   const data = state.data;
   if (!data) return;
   updateElementsPill();
-  if (planUI.inspectionId === data.inspection_id) return;
+  if (planUI.inspectionId === data.inspection_id) {
+    // The goal is typed after the inspection, so it may arrive after the Plan tab was
+    // first opened: fill an empty Plan goal, never overwrite one the tester wrote.
+    if (!planUI.draft && !$("plan-goal").value.trim()) $("plan-goal").value = goalInput.value.trim();
+    return;
+  }
 
   Object.assign(planUI, {
     inspectionId: data.inspection_id, plan: null, version: null, draft: null,
@@ -197,24 +202,21 @@ async function design(refine) {
   if (!refine && planUI.dirty &&
       !confirm("You have unsaved edits. Design a new plan anyway? Your edits will be lost.")) return;
   setBusy(true);
-  const started = Date.now();
-  const verb = refine ? "Refining the plan" : "Designing tests";
-  setStatus(`${verb}... This can take a minute.`);
-  const timer = setInterval(() => {
-    setStatus(`${verb}... ${Math.round((Date.now() - started) / 1000)}s`);
-  }, 1000);
+  setWorking($("plan-status"), true);
   try {
     const planId = await ensurePlan();
     if (refine && planUI.dirty) await saveDraft("Edited by the tester (before refine)");
-    const result = await api(`/api/plans/${planId}/generate`, {
+    const result = await withModelProgress((callId) => api(`/api/plans/${planId}/generate`, {
       method: "POST",
+      headers: { "X-Call-Id": callId },
       body: JSON.stringify({
         goal: $("plan-goal").value.trim() || null,
         requirements: $("plan-reqs").value.trim() || null,
         element_ids: [...state.selected],
         base: refine ? planUI.draft : null,
       }),
-    });
+    }), (text) => setStatus(text));
+    setWorking($("plan-status"), false);
     planUI.usage = result.usage;
     await loadPlan(planId);
     const s = result.summary;
@@ -223,9 +225,9 @@ async function design(refine) {
       (s.errors ? `, ${s.errors} error(s) to fix` : "") + "."
     );
   } catch (err) {
+    setWorking($("plan-status"), false);
     setStatus("Error: " + err.message, true);
   } finally {
-    clearInterval(timer);
     setBusy(false);
   }
 }
@@ -240,6 +242,28 @@ async function savePlan() {
   } finally {
     setBusy(false);
   }
+}
+
+// Throw away every unsaved edit (cases, answers, confirmations, goal, requirements) and go
+// back to the newest saved version. Saved versions are never touched.
+function discardChanges() {
+  if (!planUI.dirty) return;
+  const v = planUI.version;
+  if (!confirm(v ? `Discard all unsaved changes and go back to saved version ${v.version}?`
+                 : "Discard all unsaved changes?")) return;
+  planUI.draft = null;
+  if (v) {
+    try {
+      planUI.draft = JSON.parse(v.content);
+    } catch {
+      setStatus("The saved plan is not valid JSON. Design new tests to start again.", true);
+    }
+  }
+  $("plan-goal").value = planUI.draft?.goal || planUI.plan?.goal || "";
+  $("plan-reqs").value = planUI.draft?.requirements || "";
+  planUI.dirty = false;
+  renderPlan();
+  if (v) setStatus(`Unsaved changes discarded. Back to version ${v.version}.`);
 }
 
 async function approvePlan() {
@@ -390,9 +414,13 @@ function expectedRow(caseObj, exp, index) {
   row.append(basis);
   const tools = el("span", "row-tools");
   if (exp.basis === "assumption") {
-    if (exp.confirmed) tools.append(el("span", "chip ok", "confirmed"));
-    else tools.append(smallButton("Confirm", "I confirm this expected result is right",
-      () => { exp.confirmed = true; markDirty(); renderCases(); }, "confirm"));
+    if (exp.confirmed) {
+      tools.append(el("span", "chip ok", "confirmed"), smallButton("Undo", "Take the confirmation back",
+        () => { exp.confirmed = false; markDirty(); renderCases(); }, "link"));
+    } else {
+      tools.append(smallButton("Confirm", "I confirm this expected result is right",
+        () => { exp.confirmed = true; markDirty(); renderCases(); }, "confirm"));
+    }
   }
   tools.append(smallButton("✕", "Remove expected result",
     () => { caseObj.expected.splice(index, 1); markDirty(); renderCases(); }));
@@ -453,9 +481,13 @@ function caseCard(caseObj, index) {
       const row = el("div", "assumption");
       row.append(el("span", "", a.text));
       const tools = el("span", "row-tools");
-      if (a.confirmed) tools.append(el("span", "chip ok", "confirmed"));
-      else tools.append(smallButton("Confirm", "This rule is right",
-        () => { a.confirmed = true; markDirty(); renderCases(); }, "confirm"));
+      if (a.confirmed) {
+        tools.append(el("span", "chip ok", "confirmed"), smallButton("Undo", "Take the confirmation back",
+          () => { a.confirmed = false; markDirty(); renderCases(); }, "link"));
+      } else {
+        tools.append(smallButton("Confirm", "This rule is right",
+          () => { a.confirmed = true; markDirty(); renderCases(); }, "confirm"));
+      }
       tools.append(smallButton("✕", "Remove this assumption",
         () => { caseObj.assumptions.splice(i, 1); markDirty(); renderCases(); }));
       row.append(tools);
@@ -476,6 +508,7 @@ function renderCases() {
 function renderToolbar() {
   $("dirty-note").hidden = !planUI.dirty;
   $("save-plan").disabled = planUI.busy || !planUI.dirty;
+  $("discard-plan").disabled = planUI.busy || !planUI.dirty;
 }
 
 function renderApproval() {
@@ -597,6 +630,7 @@ function setPlanHover(id) {
 $("design-btn").addEventListener("click", () => design(false));
 $("refine-btn").addEventListener("click", () => design(true));
 $("save-plan").addEventListener("click", savePlan);
+$("discard-plan").addEventListener("click", discardChanges);
 $("approve-btn").addEventListener("click", approvePlan);
 $("plan-ack").addEventListener("change", renderApproval);
 $("add-case").addEventListener("click", () => {

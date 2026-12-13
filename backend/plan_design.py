@@ -20,7 +20,7 @@ A plan is stored as JSON in the `plan` versions of backend/db.py:
 """
 import json
 
-from backend import model_client
+from backend import model_client, progress
 from backend.model_client import KEY_ATTRIBUTES, ModelError
 
 MAX_CASES = 6
@@ -322,7 +322,41 @@ def merge_model_reply(reply, goal, requirements, base=None):
         "goal": goal, "requirements": requirements,
         "clarifications": clarifications, "cases": cases,
     })
-    return downgrade_unfounded_bases(plan)
+    for case in plan["cases"]:  # only the tester confirms; the model can't
+        for item in case["expected"] + case["assumptions"]:
+            item["confirmed"] = False
+    return keep_confirmations(downgrade_unfounded_bases(plan), base)
+
+
+def keep_confirmations(plan, base):
+    """Keep what the tester already confirmed in `base` confirmed in the model's new plan.
+
+    The model's reply has no 'confirmed' field, so without this every confirmed assumption
+    would come back to be confirmed again after a refine. Matched across the whole plan (a
+    rule stays agreed if the model moves it to another case):
+    - assumed business rules by their wording (case, punctuation and filler words ignored);
+    - expected results that are still assumptions by check, element and value.
+    """
+    rules, results = set(), set()
+    for case in (base or {}).get("cases") or []:
+        for a in case.get("assumptions") or []:
+            if isinstance(a, dict) and a.get("confirmed") and _words(_text(a.get("text"))):
+                rules.add(frozenset(_words(_text(a.get("text")))))
+        for e in case.get("expected") or []:
+            if isinstance(e, dict) and e.get("confirmed") and e.get("basis") == "assumption":
+                results.add(_result_key(e))
+    for case in plan["cases"]:
+        for a in case["assumptions"]:
+            if frozenset(_words(a["text"])) in rules:
+                a["confirmed"] = True
+        for e in case["expected"]:
+            if e["basis"] == "assumption" and _result_key(e) in results:
+                e["confirmed"] = True
+    return plan
+
+
+def _result_key(exp):
+    return (_text(exp.get("check")).lower(), _int_or_none(exp.get("element_id")), _plain(_text(exp.get("value"))))
 
 
 def downgrade_unfounded_bases(plan):
@@ -484,6 +518,8 @@ def generate(inspection, elements, goal, requirements, base=None):
     messages = build_messages(inspection, elements, goal, requirements, base)
     total = None
     for attempt in (1, 2):
+        progress.stage(("Refining the plan" if base else "Designing tests") if attempt == 1
+                       else "Asking again: the reply wasn't readable JSON")
         answer, usage = model_client.chat(messages, format=response_schema(), options=MODEL_OPTIONS)
         if total is None:
             total = dict(usage)

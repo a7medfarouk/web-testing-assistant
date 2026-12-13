@@ -129,17 +129,15 @@ async function markRealFailure(result, note) {
 
 async function reviseTest(result, feedback, statusNode, buttons) {
   for (const b of buttons) b.disabled = true;
-  const started = Date.now();
   statusNode.className = "";
-  statusNode.textContent = "Asking the model to revise the test case...";
-  const timer = setInterval(() => {
-    statusNode.textContent = `Asking the model to revise the test case... ${Math.round((Date.now() - started) / 1000)}s`;
-  }, 1000);
+  setWorking(statusNode, true);
   try {
-    const version = await api(`/api/runs/${runUI.run.id}/results/${encodeURIComponent(result.test_name)}/revise`, {
-      method: "POST",
-      body: JSON.stringify({ feedback }),
-    });
+    const version = await withModelProgress((callId) =>
+      api(`/api/runs/${runUI.run.id}/results/${encodeURIComponent(result.test_name)}/revise`, {
+        method: "POST",
+        headers: { "X-Call-Id": callId },
+        body: JSON.stringify({ feedback }),
+      }), (text) => { statusNode.textContent = text; });
     runUI.revision = {
       testName: result.test_name, caseId: result.case_id, version,
       reasons: version.reasons, usage: version.usage, code: null,
@@ -152,7 +150,7 @@ async function reviseTest(result, feedback, statusNode, buttons) {
     statusNode.textContent = "Error: " + err.message;
     for (const b of buttons) b.disabled = false;
   } finally {
-    clearInterval(timer);
+    setWorking(statusNode, false);
   }
 }
 
@@ -160,17 +158,16 @@ async function approveRevision(button, statusNode) {
   const rev = runUI.revision;
   button.disabled = true;
   statusNode.className = "";
-  const started = Date.now();
-  statusNode.textContent = "Approving the plan (G1) and generating the code...";
-  const timer = setInterval(() => {
-    statusNode.textContent = `Approving the plan (G1) and generating the code... ${Math.round((Date.now() - started) / 1000)}s`;
-  }, 1000);
+  statusNode.textContent = "Approving the plan (G1)...";
+  setWorking(statusNode, true);
   try {
     await api(`/api/plans/${runUI.planId}/approve`, {
       method: "POST",
       body: JSON.stringify({ version: rev.version.version, acknowledge_changes: true }),
     });
-    const generated = await api(`/api/plans/${runUI.planId}/code`, { method: "POST" });
+    const generated = await withModelProgress((callId) =>
+      api(`/api/plans/${runUI.planId}/code`, { method: "POST", headers: { "X-Call-Id": callId } }),
+      (text) => { statusNode.textContent = "Plan approved (G1). " + text; });
     rev.code = generated;
     codeUI.planId = null; // the Code tab reloads the new code next time
     planUI.inspectionId = null;
@@ -181,7 +178,7 @@ async function approveRevision(button, statusNode) {
     statusNode.textContent = "Error: " + err.message;
     button.disabled = false;
   } finally {
-    clearInterval(timer);
+    setWorking(statusNode, false);
   }
 }
 

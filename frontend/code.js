@@ -208,7 +208,7 @@ async function loadCode() {
 
 function setCodeStatus(text, isError = false) {
   const node = $("code-status");
-  node.className = isError ? "error" : "";
+  node.classList.toggle("error", isError); // keeps "working" (model progress bar)
   node.textContent = text;
 }
 
@@ -220,13 +220,13 @@ function setCodeBusy(busy) {
 async function generateCode() {
   if (anyDirty() && !confirm("You have unsaved code edits. Generate new code anyway? Your edits will be lost.")) return;
   setCodeBusy(true);
-  const started = Date.now();
-  setCodeStatus("Generating code... This can take a minute.");
-  const timer = setInterval(() => {
-    setCodeStatus(`Generating code... ${Math.round((Date.now() - started) / 1000)}s`);
-  }, 1000);
+  setWorking($("code-status"), true);
   try {
-    const result = await api(`/api/plans/${codeUI.planId}/code`, { method: "POST" });
+    const result = await withModelProgress((callId) => api(`/api/plans/${codeUI.planId}/code`, {
+      method: "POST",
+      headers: { "X-Call-Id": callId },
+    }), (text) => setCodeStatus(text));
+    setWorking($("code-status"), false);
     codeUI.calls = result.calls;
     codeUI.text = { page_object: "", tests: "" }; // not dirty any more
     codeUI.files = { page_object: null, tests: null };
@@ -239,9 +239,9 @@ async function generateCode() {
       !result.code.ready
     );
   } catch (err) {
+    setWorking($("code-status"), false);
     setCodeStatus("Error: " + err.message, true);
   } finally {
-    clearInterval(timer);
     setCodeBusy(false);
   }
 }

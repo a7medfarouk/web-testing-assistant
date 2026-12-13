@@ -252,7 +252,8 @@ def revise_case(plan, case_id, result, feedback, inspection, run_id):
         raise LookupError(f"{case_id} is not in the current plan.")
     old_case = plan["cases"][index]
     messages = build_messages(old_case, result, feedback, inspection)
-    reply, _, usage = model_client.chat_json(messages, response_schema(), options=MODEL_OPTIONS)
+    reply, _, usage = model_client.chat_json(messages, response_schema(), options=MODEL_OPTIONS,
+                                             stage="Revising the test case")
 
     new_case = pd.normalize_case(reply.get("case") or {}, index + 1)
     new_case["id"] = case_id

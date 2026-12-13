@@ -15,7 +15,7 @@ import keyword
 import re
 import textwrap
 
-from backend import model_client
+from backend import model_client, progress
 from backend.model_client import ModelError
 from backend.plan_design import CHECKS, describe_element
 
@@ -367,9 +367,9 @@ def assemble_tests(header, plan, reply):
 
 # ---------- model call with one fix attempt ----------
 
-def _ask(messages):
-    """One model call that must return JSON. Returns (reply, answer, usage)."""
-    return model_client.chat_json(messages, response_schema(), options=MODEL_OPTIONS)
+def _ask(messages, stage):
+    """One model call that must return JSON (one retry if it isn't). Returns (reply, answer, usage)."""
+    return model_client.chat_json(messages, response_schema(), options=MODEL_OPTIONS, stage=stage)
 
 
 def fix_message(problems):
@@ -391,7 +391,7 @@ def generate_tests(plan, meta, header, check):
     and the number of errors found in what it returned.
     """
     messages = build_messages(plan, meta)
-    reply, answer, usage = _ask(messages)
+    reply, answer, usage = _ask(messages, "Writing the tests")
     source = assemble_tests(header, plan, reply)
     errors = [p for p in check(source) if p["level"] == "error"]
     calls = [{"purpose": "code_generate", **usage, "errors_after": len(errors)}]
@@ -399,7 +399,7 @@ def generate_tests(plan, meta, header, check):
         messages = messages + [{"role": "assistant", "content": answer},
                                {"role": "user", "content": fix_message(errors)}]
         try:
-            reply, _, usage = _ask(messages)
+            reply, _, usage = _ask(messages, f"Fixing the tests ({len(errors)} error{'s' if len(errors) != 1 else ''})")
         except ModelError as err:  # keep the first version; the tester sees its problems
             calls.append({"purpose": "code_fix", **(getattr(err, "usage", None) or {}),
                           "error": str(err)})

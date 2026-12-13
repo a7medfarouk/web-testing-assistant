@@ -19,11 +19,11 @@ The backend never touches the target page. It only talks to the runner, the mode
 
 ## Data flow
 
-1. The tester enters a URL (and optionally a goal) and clicks **Inspect**.
+1. The tester enters a URL and clicks **Inspect**.
 2. The backend sends the URL to the runner (`POST /inspect`).
 3. The runner opens the page, finds the interactive elements, builds candidate locators, and checks each locator on the live page.
 4. The runner returns the findings. The backend saves them as `data/inspections/<host>_<time>.json` and returns them with an `inspection_id`.
-5. The interface shows the findings. The tester ticks elements and clicks **Ask the model**.
+5. The interface shows the findings. The tester ticks elements, optionally writes a testing goal, and clicks **Ask the model**. The goal isn't used by the scan; it also becomes the starting goal on the Plan screen.
 6. The interface sends `inspection_id`, the goal and the selected element ids (`POST /api/summarize`).
 7. The backend loads the saved inspection, takes the selected elements from it, and sends them with the goal to Ollama.
 8. Ollama answers. The backend adds usage numbers (model, tokens, response time), writes them to `data/model_calls.jsonl`, and returns the answer to the interface.
@@ -110,7 +110,7 @@ Every inspection is saved, so later steps can refer to what was actually observe
 
 - **Model:** `qwen2.5-coder:7b`, run locally by Ollama. No API key and no paid service.
 - **Hardware used for the demo:** _Ryzen 7735 hs CPU, NVIDIA 4060 RTX laptop GPU, 16 GB RAM._
-- **Model settings:** temperature 0.2, no streaming, request timeout 300 s.
+- **Model settings:** temperature 0.2, request timeout 300 s. Replies are streamed so the interface can show live progress (stage, elapsed time, an approximate token count labelled as such); the token counts that are logged come from Ollama's final chunk, not from the live count.
 - **Measured per call:** prompt tokens and output tokens (counted by Ollama) and response time, saved in `data/model_calls.jsonl`. Response time covers the model request only, not browser time.
 - **Test design calls (Phase 2):** JSON-schema output, `num_ctx` 8192, one retry on unreadable JSON, at most 6 cases. Measured with `qwen2.5-coder:7b` on the Login Portal (4 elements): about 12–19 s per design or refine call, 650–1,050 prompt tokens, 300–350 output tokens (a 6-case reply took 45 s).
 - **Code generation calls (Phase 2):** same settings, plus at most one fix attempt. Measured with `qwen2.5-coder:7b` on an Apple M1 Pro: 5–16 s per call, 740–970 prompt tokens and 120–330 output tokens for 1–3 cases; a fix attempt adds about 1,350 prompt tokens and 14 s. In 5 of 6 live generations the code passed the checks first time.

@@ -28,9 +28,6 @@
         <label for="url">Page URL</label>
         <input id="url" type="url" placeholder="https://example.com/login" required>
 
-        <label for="goal">Testing goal <span class="hint">optional</span></label>
-        <textarea id="goal" rows="4" placeholder="e.g. Check that login rejects a wrong password"></textarea>
-
         <button id="inspect-btn" type="submit" class="primary">Inspect page</button>
         <p id="status" role="status"></p>
       </form>
@@ -38,6 +35,11 @@
       <section id="selection-card" class="card" hidden>
         <h2><span class="num">2</span>Ask the model</h2>
         <p class="helper">Tick elements in the table to focus the question, or leave them all unticked to ask about the whole page.</p>
+
+        <label for="goal">Testing goal <span class="hint">optional</span></label>
+        <textarea id="goal" rows="4" placeholder="e.g. Check that login rejects a wrong password" aria-describedby="goal-help"></textarea>
+        <p id="goal-help" class="helper">Tells the model what you want to test, and becomes the starting goal on the Plan tab. The scan itself doesn't use it.</p>
+
         <p id="selection-summary" class="pill" hidden></p>
         <button id="ask-btn" type="button" class="primary">Ask the model</button>
         <button id="clear-selection" type="button" class="link" hidden>Clear selection</button>
@@ -184,6 +186,7 @@
         <div class="card plan-toolbar">
           <button id="add-case" type="button" class="secondary">+ Add case</button>
           <span id="dirty-note" class="muted" hidden>Unsaved changes. Save to check them.</span>
+          <button id="discard-plan" type="button" class="secondary" disabled title="Throw away every unsaved change and go back to the newest saved version">Discard changes</button>
           <button id="save-plan" type="button" class="primary" disabled>Save changes</button>
         </div>
       </div>

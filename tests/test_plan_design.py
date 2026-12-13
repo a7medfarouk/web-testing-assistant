@@ -348,3 +348,43 @@ def test_refine_prompt_leaves_out_unconfirmed_guesses():
 def test_repeated_questions_are_dropped(new, repeated):
     earlier = ["What message or alert should appear if a wrong password is entered?"]
     assert pd.is_repeated_question(new, earlier) is repeated
+
+
+# ---------- confirmations survive a refine ----------
+
+def test_the_model_cannot_confirm_anything_itself():
+    exp = [{"check": "page_text", "value": "Welcome", "basis": "assumption", "confirmed": True}]
+    reply = {"questions": [], "cases": [good_case(expected=exp,
+                                                  assumptions=[{"text": "Rule", "confirmed": True}])]}
+    case = pd.merge_model_reply(reply, "g", "", None)["cases"][0]
+    assert case["expected"][0]["confirmed"] is False
+    assert case["assumptions"][0]["confirmed"] is False
+
+
+def test_confirmed_rules_stay_confirmed_after_a_refine():
+    base = {"clarifications": [], "cases": [good_case(assumptions=[
+        {"text": "Users are locked after 3 tries.", "confirmed": True},
+        {"text": "Passwords expire", "confirmed": False}])]}
+    # The model sends rules back as plain strings, reworded slightly and in another case.
+    reply = {"questions": [], "cases": [good_case(), good_case(assumptions=[
+        "users are locked after 3 tries", "Passwords expire", "A new guess"])]}
+    rules = pd.merge_model_reply(reply, "g", "", base)["cases"][1]["assumptions"]
+    assert [(a["text"], a["confirmed"]) for a in rules] == [
+        ("users are locked after 3 tries", True), ("Passwords expire", False), ("A new guess", False)]
+
+
+def test_confirmed_expected_results_stay_confirmed_after_a_refine():
+    confirmed = {"check": "page_text", "element_id": None, "value": "Welcome back", "basis": "assumption",
+                 "confirmed": True}
+    base = {"clarifications": [], "cases": [good_case(expected=[confirmed])]}
+    reply = {"questions": [], "cases": [good_case(expected=[
+        {"check": "page_text", "value": "Welcome back", "basis": "assumption"},          # same guess
+        {"check": "page_text", "value": "Welcome!", "basis": "assumption"},              # a new guess
+        {"check": "page_text", "value": "Welcome back", "basis": "requirement"},         # unfounded: downgraded
+    ])]}
+    expected = pd.merge_model_reply(reply, "g", "", base)["cases"][0]["expected"]
+    assert [(e["value"], e["basis"], e["confirmed"]) for e in expected] == [
+        ("Welcome back", "assumption", True), ("Welcome!", "assumption", False),
+        ("Welcome back", "assumption", True)]
+    assert not [p for p in pd.validate_plan({"clarifications": [], "cases": [
+        {**good_case(), "expected": [expected[0]]}]}, INSPECTION) if p["level"] == "confirm"]

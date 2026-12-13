@@ -277,6 +277,60 @@ function enablePlanStage() {
   btn.title = "Design test cases for this inspection";
 }
 
+// ---------- model progress (used by every tab) ----------
+
+// While a request that calls the model runs, poll GET /api/progress/{id} and describe it.
+// Ollama doesn't know how long a reply will be, so this shows the stage, the time and a
+// live count of streamed chunks (about one token each, labelled as an estimate).
+const PROGRESS_POLL_MS = 700;
+
+function newCallId() {
+  return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function progressText(p, started) {
+  const seconds = Math.round((Date.now() - started) / 1000);
+  if (!p || p.state === "waiting") return `Preparing the request... ${seconds}s`;
+  if (p.state === "done") return `Finishing... ${seconds}s`;
+  const stage = p.stage || "Model";
+  const call = p.calls > 1 ? ` (model call ${p.calls})` : "";
+  if (p.state === "reading_prompt") {
+    return `${stage}${call}: the model is reading the prompt... ${seconds}s`;
+  }
+  return `${stage}${call}: writing, ~${p.chunks} tokens so far... ${seconds}s`;
+}
+
+// Runs request(callId); the request must send callId in the X-Call-Id header.
+// show(text) is called with a progress line until the request settles.
+async function withModelProgress(request, show) {
+  const callId = newCallId();
+  const started = Date.now();
+  let running = true;
+  show(progressText(null, started));
+  const timer = setInterval(async () => {
+    let p = null;
+    try {
+      const response = await fetch(`/api/progress/${encodeURIComponent(callId)}`);
+      if (response.ok) p = await response.json();
+    } catch { /* keep the last line; the request itself reports errors */ }
+    if (running) show(progressText(p, started));
+  }, PROGRESS_POLL_MS);
+  try {
+    return await request(callId);
+  } finally {
+    running = false;
+    clearInterval(timer);
+  }
+}
+
+// Marks a status line as "model working" (animated bar) and explains the token estimate.
+function setWorking(node, working) {
+  node.classList.toggle("working", working);
+  node.title = working
+    ? "Live count of streamed chunks (about one token each). The exact token counts from Ollama are shown when the call ends."
+    : "";
+}
+
 function showModelResult(answer, usage, isError) {
   modelCard.className = isError ? "card error" : "card";
   $("model-answer").textContent = answer;
@@ -291,21 +345,28 @@ function showModelResult(answer, usage, isError) {
 
 askButton.addEventListener("click", async () => {
   askButton.disabled = true;
+  const answerNode = $("model-answer");
   showModelResult("Asking the model...", null, false);
+  setWorking(answerNode, true);
   try {
-    const response = await fetch("/api/summarize", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        inspection_id: state.data.inspection_id,
-        goal: goalInput.value.trim() || null,
-        element_ids: [...state.selected],
-      }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Model call failed");
+    const data = await withModelProgress(async (callId) => {
+      const response = await fetch("/api/summarize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Call-Id": callId },
+        body: JSON.stringify({
+          inspection_id: state.data.inspection_id,
+          goal: goalInput.value.trim() || null,
+          element_ids: [...state.selected],
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || "Model call failed");
+      return body;
+    }, (text) => { answerNode.textContent = text; });
+    setWorking(answerNode, false);
     showModelResult(data.answer, data.usage, false);
   } catch (err) {
+    setWorking(answerNode, false);
     showModelResult("Error: " + err.message, null, true);
   } finally {
     askButton.disabled = false;
