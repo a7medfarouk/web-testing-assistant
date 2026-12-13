@@ -387,5 +387,6 @@ hover orange (#d9480f), "ok/confirmed" green.
 ## 10. What's next (from `docs/checklist.md`)
 
 Step 7 — rehearse and record the demo on the practice site (including a version diff and a
-restore). Step 8 — docs/submission: `architecture.md` for Phase 2, rate limits, hardware in
+restore). Before or alongside it: the P1 gaps in `docs/automationexercise-gaps.md` (found on
+a real site; the quickest is the code prompt listing only the assertion forms a plan uses). Step 8 — docs/submission: `architecture.md` for Phase 2, rate limits, hardware in
 the usage evidence, exports, rebuild and try the Docker images.

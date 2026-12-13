@@ -21,7 +21,8 @@ Before starting Step 7:
    - code is **stale only if the approved test cases changed**, not when only the approved version number changed (`_same_cases()` in `backend/main.py`);
    - every `model_calls.jsonl` line has `session` and `reused`; code calls have `tests_version`;
    - **frontend scripts share one global scope:** a top-level name must be unique across `frontend/*.js`. `tests/test_frontend.py` checks this; a clash broke the Run tab after Step 6 was built. The frontend is now served with `Cache-Control: no-cache`, but do one hard reload (Cmd+Shift+R) after pulling Step 6.
-5. **Open:** the Docker images weren't rebuilt and tried after Steps 4–6. The runner image needs `pytest-playwright`, and there is a `practice` service (`docker compose config` passes). Do this before the submission (Step 8) at the latest.
+5. **Gaps on a real site:** a full run on automationexercise.com (2026-12-14) found what the assistant still needs for multi-page flows, hidden or href-less buttons, hover and upload actions, validation-message checks, test accounts and invented URL/title assertions: [automationexercise-gaps.md](automationexercise-gaps.md). Decide which of its P1 items go before the demo.
+6. **Open:** the Docker images weren't rebuilt and tried after Steps 4–6. The runner image needs `pytest-playwright`, and there is a `practice` service (`docker compose config` passes). Do this before the submission (Step 8) at the latest.
 
 How we work on each step: write the plan → get approval → build → document it in `docs/phase2-stepN-*.md` → run the tests and a live check → update this checklist.
 

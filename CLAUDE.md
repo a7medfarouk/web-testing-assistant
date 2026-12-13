@@ -17,6 +17,11 @@ step, so no graded requirement gets skipped.
 Progress and the next step live in `docs/checklist.md`. Each step's design lives in
 `docs/phase2-stepN-*.md`.
 
+**Known gaps on a real site:** `docs/automationexercise-gaps.md` is a prioritised checklist
+from a full run on automationexercise.com (multi-page tests, href-less buttons, hover and
+upload actions, validation-message checks, test accounts, invented URL/title assertions).
+Pick work from its P1 list, in its suggested order, and tick items there when done.
+
 ## Commands
 
 ```
