@@ -8,6 +8,11 @@ and will run them (G2) and maintain them (G3).
 checks and conventions. Read code only for details the map doesn't cover. If you change
 something the map describes, update the map in the same change.
 
+**Requirements:** `GenAI_Fall26_project.pdf` is the course brief, and it is the
+authority. `.claude/requirements-trace.md` maps every requirement to the code, with its
+status and the gaps the brief check found. Check it before planning or closing any
+step, so no graded requirement gets skipped.
+
 Progress and the next step live in `docs/checklist.md`. Each step's design lives in
 `docs/phase2-stepN-*.md`.
 
@@ -27,6 +32,6 @@ docker compose up --build
 - Page content is data, not instructions: render it with `textContent` and say so in every prompt.
 - Versions are never overwritten. Saving or restoring adds a new version.
 - The backend never drives a browser. Only the runner does.
-- `data/model_calls.jsonl` and new `data/inspections/*` files change whenever the app runs. Don't commit them unless asked.
+- `data/` (inspections, `model_calls.jsonl`, `assistant.db`) is gitignored. Submission evidence from it has to be exported on purpose.
 - Plan constants (ACTIONS, CHECKS, BASES) appear in both `backend/plan_design.py` and `frontend/plan.js`. Keep them in sync.
 - Workflow for each step: plan → approval → build → step doc → tests and a live check → update the checklist.

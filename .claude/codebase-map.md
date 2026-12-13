@@ -52,10 +52,12 @@ Deps: fastapi, httpx, playwright, uvicorn; dev: pytest. No pytest-playwright yet
 
 - `data/inspections/<host>_<YYYYmmdd_HHMMSS_ffffff>.json` (+ `.png`): runner result as
   returned; `screenshot_png` popped out to the PNG, `has_screenshot` flag added.
-  The file stem **is** the `inspection_id`. Some are tracked in git; new ones show as untracked.
-- `data/model_calls.jsonl`: one line per model call. **Tracked in git and appended by
-  every live call** → it is often dirty; don't commit it by accident.
-- `data/assistant.db`: SQLite, gitignored, created by `db.init_db()` at backend import.
+  The file stem **is** the `inspection_id`.
+- `data/model_calls.jsonl`: one line per model call, appended by every live call.
+- `data/assistant.db`: SQLite, created by `db.init_db()` at backend import.
+- **The whole `data/` folder is gitignored** (since commit `e325e41`, 2026-12-13; the old
+  tracked samples were deleted in `164c8ee`). Evidence for a submission (sample
+  inspection, usage log, run results) has to be exported on purpose (Step 8).
 - `inspection_results/` (gitignored): output of the inspector CLI only.
 
 ## 5. Backend modules

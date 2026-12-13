@@ -2,7 +2,7 @@
 
 Progress against the course brief (Phase 1 and Phase 2), so anyone on the team can see what is done and where to pick up. Update it at the end of every step.
 
-**Last updated:** 2026-12-12, after Phase 2 Step 3 (POM code generation and review).
+**Last updated:** 2026-12-13, after checking the code against the course brief (`GenAI_Fall26_project.pdf`) and adding the gaps it found (marked *brief check*).
 
 ## Where to pick up
 
@@ -19,6 +19,7 @@ Before starting Step 4:
    - write the page object as `<module>.py` next to the tests;
    - allow only the target URL's host.
 4. Known gap: after a browser reload the UI can't reopen an earlier inspection, so the Plan and Code tabs need a fresh inspection in that page session. Consider a small "previous inspections" list early in Step 4: it makes reruns much easier to demo.
+5. *Brief check:* decide how far tests can go across pages before you design Step 4 (see "Workflows across pages" under [Rules for the whole project](#rules-for-the-whole-project)). The brief says the evaluation site has "a limited set of pages and workflows".
 
 How we work on each step: write the plan → get approval → build → document it in `docs/phase2-stepN-*.md` → run the tests and a live check → update this checklist.
 
@@ -33,6 +34,8 @@ How we work on each step: write the plan → get approval → build → document
 - [x] Generated code can't reach outside the page under test — **done** (Step 3 checks: allowed imports only, no `exec`/`eval`/`open`/`page.evaluate`/`.route`, URL must be the inspected page). The runner-side limits come in Step 4
 - [x] Page content treated as data, not instructions — **done** (`textContent` in the UI, rule in every prompt)
 - [x] Provider token counts used (from Ollama), not estimates — **done**
+- [ ] *Brief check:* missing token counts are labelled. Ollama leaves out `prompt_eval_count` when it reuses a cached prompt, so `prompt_tokens` can be `None`, and the UI then prints "Prompt tokens: null" (`app.js`, `plan.js`, `code.js`). Show "not reported by Ollama" instead, and never show an unlabelled estimate. The brief asks to "clearly label any estimates" (small fix, any step; Step 6 at the latest)
+- [ ] *Brief check:* **workflows across pages.** A plan is tied to one inspection, which is one page: the page object's `URL` must equal that page, and element checks may only use that page's elements. After an action that opens another page (e.g. login → dashboard), only `url_contains`, `title_contains`, `page_text` and `alert_text` can check the new page. Decide whether that is enough for the evaluation site, or whether a plan needs several inspections or page objects (decide before Step 4)
 - [x] Assistant asks for clarification when the evidence is insufficient — **done** (Step 2: questions in the plan, answered or dismissed before approval)
 - [ ] Explicit approval before running tests (G2) and before applying maintenance changes (G3). *G1, approval of the test plan, is done.*
 - [ ] Runner limited to the approved target URL, with controlled filesystem access and no free host commands (matters once tests run, Step 4)
@@ -73,9 +76,11 @@ Since Phase 1:
 
 **Execution and review (4)** — Step 4
 
-- [ ] Run approved tests in the isolated runner with a visible browser (G2)
+- [ ] Run approved tests in the isolated runner with a visible browser (G2). *Brief check:* the Docker runner is headless (`RUNNER_HEADLESS=true`), so demo the runs in local mode, or document the limit
 - [ ] Show pass/fail, screenshots and failure details
 - [ ] Tester feedback → revised test → approved rerun
+- [ ] *Brief check:* feedback that changes an expected result is a plan change. It goes back through G1 (new plan version → approve → regenerate), not a code-only edit, which the intent check would reject anyway. Only feedback that keeps the intent goes straight to a test revision and rerun
+- [ ] *Brief check:* the runner can run a chosen test (a pytest node id per case, from `tests_by_case`), so Step 5 can "rerun the affected test" alone
 - [ ] Real failures stay visible (no weakened assertions). *The intent check from Step 3 already blocks weakened, reversed or removed assertions.*
 
 **Assisted maintenance (4)** — Step 5
@@ -85,6 +90,7 @@ Since Phase 1:
 - [ ] Propose locator repairs with evidence
 - [ ] Ask for clarification on ambiguous matches
 - [ ] Apply approved repairs (G3) without changing test intent, then rerun the affected test
+- [ ] *Brief check:* link the rescan to the plan and code. Element ids are renumbered on every scan, and `code_check` checks locators against the plan's own `inspection_id`, so a repaired locator from the new scan would fail as "not observed". Decide how a repaired plan or page object points at the new inspection and how old element ids map to new ones, without changing the approved cases
 
 **Versioning and visibility (2)** — Steps 1 and 6
 
@@ -97,6 +103,7 @@ Since Phase 1:
 **Integration and code defense (2)** — Step 8
 
 - [ ] Reproducible setup and updated docs (architecture, resources, limitations)
+- [ ] *Brief check:* `architecture.md` is still titled "Architecture (Phase 1)". The brief asks the final submission to explain the updated design (Phase 2 gates, runner isolation, storage, what changed after the Week 9 feedback)
 - [ ] Full demo, and be able to explain the assistant code and the generated tests
 
 **Phase 2 submission**
@@ -104,7 +111,7 @@ Since Phase 1:
 - [ ] Source code, setup, model/resource config
 - [ ] Architecture and limitations
 - [ ] Approved test cases and generated code
-- [ ] Run evidence and model usage logs
+- [ ] Run evidence and model usage logs. *Brief check:* the hardware is only in `architecture.md`, not stored with each call in `model_calls.jsonl`. Add it to the log or to the export, so the usage evidence names its hardware
 - [ ] Demo video: the required sequence, plus an ambiguous change, a version diff and a restore
 
 **Bonus (up to 1)**
@@ -137,12 +144,17 @@ Built as planned: page object from the inspection in plain code; the model write
 - Isolation: Playwright blocks requests to any domain other than the approved target; limited environment variables; no shell access.
 - Per test: pass/fail, error message, screenshot on failure, run time (stored in `runs` / `run_results`).
 - Feedback: the model revises a test into a new code version, the tester sees the diff and approves the rerun. A revision that removes or loosens an assertion is flagged and needs explicit approval.
+- *Brief check:* feedback that changes an expected result goes back to the Plan tab (G1), not to a code revision.
+- *Brief check:* `POST /run` takes an optional list of tests (pytest node ids), so one test can be rerun after a repair.
+- *Brief check:* run headed in local mode for the demo (Docker is headless). Show the test run time apart from the model response time.
+- *Brief check:* decide on workflows across pages first (see [Rules for the whole project](#rules-for-the-whole-project)).
 
 ### Step 5 — Maintenance (G3)
 
 - **Rescan** makes a new inspection; plain-code matching (id, name, label, text, role, placeholder, tag, position) sorts elements into unchanged, locator changed, missing and new.
 - For each broken locator: propose the best candidate with evidence. If the top two score about the same, mark it **ambiguous** and ask the tester.
 - **Approve repair** changes only that locator in the page object (new `repair` version), then reruns the affected tests. Old and new annotated screenshots side by side.
+- *Brief check:* the code checks verify locators against the plan's inspection. A repair has to make them check against the rescan, and map old element ids to new ones, or every repaired locator fails as "not observed".
 
 ### Step 6 — Versioning UI and timing
 
@@ -156,3 +168,4 @@ Built as planned: page object from the inspection in plain code; the model write
 ### Step 8 — Docs and submission
 
 - Update `architecture.md` (approval gates, runner isolation, storage, limitations) and the README; bonus write-up; export approved plans, generated code, run evidence and `model_calls.jsonl`.
+- *Brief check:* retitle `architecture.md` for Phase 2 and say what changed since Week 9; document rate limits; make sure the usage evidence names the hardware.
