@@ -124,8 +124,9 @@ def test_assemble_orders_by_plan_and_cleans_code():
     ]}
     source = codegen.assemble_tests(header, plan(), model)
     assert source.index("test_tc1_x") < source.index("test_tc2_x") < source.index("test_extra")
-    assert "```" not in source and "\ndef test_tc2_x(page):\n    pass" in source
-    assert "def test_tc1_x(page):\n    pass\n" in source  # trailing spaces removed
+    assert "```" not in source and '\ndef test_tc2_x(page):\n    """TC2 · Home link is shown"""\n    pass' in source
+    assert 'def test_tc1_x(page):\n    """TC1 · Wrong password is rejected"""\n    pass\n' in source  # trailing spaces removed
+    assert "def test_extra(page):\n    pass\n" in source  # no case: no docstring added
 
 
 # ---------- the model call with one fix attempt ----------
@@ -169,7 +170,7 @@ def test_failing_tests_get_one_fix_attempt_with_the_errors(fake_chat):
     fake_chat.replies = [reply(weak, TC2), reply(TC1, TC2)]
     tests, calls = run_generation()
     assert [c["purpose"] for c in calls] == ["code_generate", "code_fix"]
-    assert calls[0]["errors_after"] == 1 and calls[1]["errors_after"] == 0
+    assert calls[0]["errors_after"] == 2 and calls[1]["errors_after"] == 0  # missing + not approved
     fix = fake_chat.calls[1]
     assert fix[-2]["role"] == "assistant" and "is not asserted" in fix[-1]["content"]
     assert '"validation failed" in' in tests
@@ -179,7 +180,7 @@ def test_only_one_fix_attempt(fake_chat):
     weak = TC1.replace('"validation failed"', '"failed"')
     fake_chat.replies = [reply(weak, TC2), reply(weak, TC2)]
     tests, calls = run_generation()
-    assert len(calls) == 2 and calls[1]["errors_after"] == 1 and '"failed" in' in tests
+    assert len(calls) == 2 and calls[1]["errors_after"] == 2 and '"failed" in' in tests
 
 
 def test_unreadable_json_is_retried_once(fake_chat):
@@ -200,3 +201,26 @@ def test_generation_fails_when_json_never_comes(fake_chat):
     with pytest.raises(ModelError) as err:
         run_generation()
     assert err.value.usage["attempts"] == 2
+
+
+@pytest.mark.parametrize("model_docstring", [
+    '    """TC1 · Wrong password"',            # three quotes open, one closes (seen live)
+    '    "TC1 · Wrong password"',
+    '    """TC1 · Wrong password"""',
+    '    """TC1\n    Wrong password\n    """',
+    '',                                        # none at all
+])
+def test_the_docstring_is_written_in_plain_code(model_docstring):
+    body = "def test_tc1_wrong(page):\n" + (model_docstring + "\n" if model_docstring else "") + \
+        "    login = LoginPage(page)\n    login.open()"
+    out = codegen.with_docstring(body, {"id": "TC1", "title": 'Wrong "password"'})
+    assert out.split("\n") == ["def test_tc1_wrong(page):", "    \"\"\"TC1 · Wrong 'password'\"\"\"",
+                               "    login = LoginPage(page)", "    login.open()"]
+    import ast
+    ast.parse(out)
+
+
+def test_a_statement_on_the_def_line_moves_to_the_body():
+    code = codegen.clean_function("def test_tc1_x(page): login = LoginPage(page)\n    login.open()")
+    assert code == "def test_tc1_x(page):\n    login = LoginPage(page)\n    login.open()"
+    assert codegen.clean_function("def test_tc1_x(page): pass") == "def test_tc1_x(page): pass"  # one-liner: valid

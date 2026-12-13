@@ -1,6 +1,7 @@
 # Codebase map (Claude's reference)
 
-Written 2026-12-13 at commit `a0e3b85` (Phase 2, Step 3 done; Step 4 next).
+Written 2026-12-13 at commit `a0e3b85`; updated 2026-12-13 after Phase 2 Step 5
+(Steps 1–5 done; Step 6 next). Steps 4–5: see `docs/phase2-step4-execution.md`, `docs/phase2-step5-maintenance.md`.
 Read this instead of re-parsing the code. If a fact here looks wrong, check the
 named file and fix this map. Human-facing docs: `README.md`, `architecture.md`,
 `docs/checklist.md` (progress + next steps), `docs/phase2-stepN-*.md` (one per step).
@@ -11,10 +12,10 @@ named file and fix this map. Human-facing docs: `README.md`, `architecture.md`,
 
 Course project ("Generative AI for Software Testing", `GenAI_Fall26_project.pdf`).
 A human-in-the-loop assistant: inspect a web page → design test cases with a local
-LLM → generate Playwright POM tests → (next) run them → (later) maintain them.
+LLM → generate Playwright POM tests → run them (headless) → maintain them after page changes.
 
-Approval gates: **G1** approve plan (done, Step 2) · **G2** approve a run (Step 4) ·
-**G3** approve a repair (Step 5).
+Approval gates: **G1** approve plan (Step 2) · **G2** approve a run (Step 4) ·
+**G3** approve a repair (Step 5). All three are built.
 
 Core principle everywhere: **nothing the model returns is trusted**. Every plan and
 every code version is validated in plain Python against the *saved inspection*.
@@ -25,8 +26,9 @@ Page content is data, never instructions (UI uses `textContent`; every prompt sa
 | Process | Entry | Port | Notes |
 |---|---|---|---|
 | Backend | `backend/main.py` (`app`) | 8000 | FastAPI. Serves `frontend/` as static files (mounted last at `/`) and `/api/*`. Never opens a browser. |
-| Runner | `runner/server.py` (`app`) | 8001 | FastAPI. Only process that drives Chromium. One endpoint: `POST /inspect`. Sync `def` on purpose (Playwright sync API). |
-| Ollama | external | 11434 host / 11435 docker | `qwen2.5-coder:7b`, temperature 0.2, no streaming, timeout 300 s. |
+| Runner | `runner/server.py` (`app`) | 8001 | FastAPI. Only process that drives Chromium. `POST /inspect`, `POST /run` (Step 4, always headless). Sync `def` on purpose (Playwright sync API). |
+| Practice site | `practice/server.py` (`app`) | 8002 | Step 5 demo: login page v1/v2, switch at `/admin` (`POST /admin/version/{1,2}`) or `PRACTICE_VERSION`. |
+| Ollama | external | 11434 host / 11435 docker | `qwen2.5-coder:7b`, temperature 0.2, streamed (progress), timeout 300 s. |
 
 Run locally (visible browser):
 ```
@@ -34,12 +36,14 @@ uv sync
 uv run playwright install chromium
 uv run uvicorn runner.server:app --port 8001   # NO --reload on Windows
 uv run uvicorn backend.main:app --port 8000
-uv run pytest                                  # expected: 172 passed (2026-12-13)
+uv run uvicorn practice.server:app --port 8002 # optional: the practice site
+uv run pytest                                  # expected: 253 passed (2026-12-13, Step 5)
 ```
 Docker: `docker compose up --build` (services: ollama, ollama-pull, ollama-warmup,
-runner [headless, shm 1gb], backend [mounts ./data]). Python **3.14**, managed by **uv**.
-Deps: fastapi, httpx, playwright, uvicorn; dev: pytest. No pytest-playwright yet
-(Step 4 will need it).
+runner [headless, shm 1gb], backend [mounts ./data], practice [backend image, port 8002]).
+Python **3.14**, managed by **uv**. Deps: fastapi, httpx, playwright, pytest-playwright
+(the runner runs tests with it), uvicorn; dev: pytest. The backend image skips playwright and
+pytest-playwright. The Docker images were not rebuilt after Steps 4–5 (open item).
 
 ## 3. Config (`backend/config.py`, env vars)
 
@@ -55,6 +59,8 @@ Deps: fastapi, httpx, playwright, uvicorn; dev: pytest. No pytest-playwright yet
   The file stem **is** the `inspection_id`.
 - `data/model_calls.jsonl`: one line per model call, appended by every live call.
 - `data/assistant.db`: SQLite, created by `db.init_db()` at backend import.
+- `data/runs/<run id>/<test>.png|.webm`: screenshot and video of every test (Step 4).
+- A rescan (Step 5) is saved as a normal inspection file; `rescans` in the DB links it to its plan.
 - **The whole `data/` folder is gitignored** (since commit `e325e41`, 2026-12-13; the old
   tracked samples were deleted in `164c8ee`). Evidence for a submission (sample
   inspection, usage log, run results) has to be exported on purpose (Step 8).
@@ -64,7 +70,8 @@ Deps: fastapi, httpx, playwright, uvicorn; dev: pytest. No pytest-playwright yet
 
 ### `backend/storage.py` — inspection files + usage log
 `save_inspection(result) -> id` · `load_inspection(id) -> dict|None` ·
-`screenshot_path(id)` · `log_model_call(record)` (prepends `time`).
+`screenshot_path(id)` · `log_model_call(record)` (prepends `time`) · `list_inspections(limit)`
+(Recent inspections) · `save_run_file` / `run_file_path` (`data/runs/`, names checked).
 `_file()` rejects ids that aren't a bare filename (path traversal guard).
 
 ### `backend/model_client.py` — Ollama wrapper
@@ -77,6 +84,8 @@ Deps: fastapi, httpx, playwright, uvicorn; dev: pytest. No pytest-playwright yet
   Test fakes replace `chat` with `(messages, format=None, options=None)`; keep that signature.
 - `ModelError(message, status_code=502)`; timeout → 504. Callers may attach `err.usage`
   so failed calls still get logged.
+- `chat_json(messages, schema, options, stage=None) -> (reply dict, text, usage)`: one retry on
+  unreadable JSON, usage summed, `attempts`; sets the progress stage. Used by codegen and run_review.
 - `KEY_ATTRIBUTES` (attributes shown to the model), `compact()`, `ask_model()` (Phase 1
   "summarize selected elements" prompt).
 
@@ -85,7 +94,7 @@ Browser sends a random `X-Call-Id` header and polls `GET /api/progress/{id}`. En
 wrap work in `progress.track(call_id)` (a ContextVar + locked dict, entries kept 300 s
 after done). `stage(text)` names the step (plan_design: "Designing tests"/"Refining the
 plan"; codegen: "Writing the tests"/"Fixing the tests (N errors)"; summarize: "Answering
-your question"); `model_client` calls `call_started()` / `chunk_received(n)`. `get(id)` →
+your question"; run_review: "Revising the test case"); `model_client` calls `call_started()` / `chunk_received(n)`. `get(id)` →
 `{state: waiting|reading_prompt|generating|done, stage, calls, chunks, elapsed_s,
 call_elapsed_s}`. All functions are no-ops without a tracked id.
 
@@ -96,8 +105,9 @@ Tables:
   note, source['model'|'tester'|'restore'|'repair'|'generator'], plan_version, created_at)`,
   UNIQUE(plan_id, kind, version). Versions numbered per (plan, kind), **never overwritten**.
   `plan_version` on code rows = approved plan version the code was generated from.
-- `runs(id, plan_id, page_object_version, tests_version, status['approved'|'running'|'finished'|'error'], approved_at, started_at, finished_at, duration_s)`
-- `run_results(id, run_id, test_name, outcome['passed'|'failed'|'error'|'skipped'], duration_s, message, screenshot)`
+- `runs(id, plan_id, page_object_version, tests_version, status['approved'|'running'|'finished'|'error'], approved_at, started_at, finished_at, duration_s, target, selected JSON, error, blocked JSON)`
+- `run_results(id, run_id, test_name, outcome['passed'|'failed'|'error'|'skipped'], duration_s, message, screenshot, case_id, details, video, review['real_failure'|'revised'], feedback, reviewed_at)`
+- `rescans(id, plan_id, base_inspection_id, new_inspection_id, comparison JSON, status['open'|'applied'|'superseded'], created_at, choices JSON, id_map JSON {rescan id: plan id}, repairs JSON {changes, unresolved, warnings, kept}, page_object_version, applied_at)` (Step 5)
 
 Key behaviour:
 - `save_version(kind='plan')` **resets plan status to draft** (approved_version kept for
@@ -105,7 +115,8 @@ Key behaviour:
 - `approve_plan(plan_id, version)` only for the newest plan version.
 - `restore_version` = save old content again as a new version (source `restore`, keeps `plan_version`).
 - `diff_versions` = `difflib.unified_diff` text.
-- `create_run`, `add_run_result`, `get_run` exist **but no API endpoint uses them yet** (Step 4).
+- Runs (Step 4): `create_run` (G2 record) → `start_run` → `add_run_result` → `finish_run`; `review_result`, `get_result`, `list_runs` (passed/failed counts).
+- Rescans (Step 5): `create_rescan` (supersedes older open ones), `get_rescan`, `list_rescans`, `latest_applied_rescan`, `rescan_of_inspection`, `apply_rescan`.
 - Migrations: `MIGRATIONS` tuple adds columns; `_upgrade_artifact_versions` rebuilds the
   table when the CHECK lacks `'generator'` or `plan_version` is missing. Add new columns
   via `MIGRATIONS`; changing a CHECK needs a rebuild like that one.
@@ -155,7 +166,10 @@ Plan JSON (stored as text in `artifact_versions.content`, kind `plan`):
 - `ASSERTIONS`: check → Playwright `expect` template (alert_text → `assert v in po.wait_for_alert()`).
 - Tests: model returns `{"tests":[{"case_id","code"}]}`; `tests_header()` fixes the
   imports (`re`, `expect`, the page object) so the model can't add imports;
-  `clean_function` (strips fences, decodes double-escaped `\n`); `assemble_tests` orders by plan.
+  `clean_function` (strips fences, decodes double-escaped `\n`, moves a statement off the `def`
+  line); `assemble_tests` orders by plan and `with_docstring` writes each docstring
+  `"<case id> · <title>"` in plain code (the prompt says not to write one; Step 5 live finding).
+- `element_comment(element, loc)`: the `# element #N · ...` line above a locator (shared with repairs).
 - `generate_tests(plan, meta, header, check) -> (source, calls)`: one generate call
   (+1 JSON retry), and if `check()` finds errors, **one** fix call. `calls` carry
   `purpose` (`code_generate`/`code_fix`) and `errors_after`.
@@ -178,7 +192,9 @@ locators[...], tests_by_case{case_id: func}, ready}`. Problem = `{level, file
 5. **Intent** (`check_intent`): exactly one test per case named `test_<case>[_...]`, arg
    `page`, creates PO, `open()` before first step, steps == approved (action, element,
    value) in order, each expected result asserted with approved value (weakened /
-   reversed / removed = error), extra assertions = warning, assertion before last step = warning.
+   reversed / removed = error), **extra assertions = error** (since Step 5; also assertions that
+   match no check), assertion before last step = warning. Intent errors carry `hint`, the exact
+   line to write; `codegen.fix_message` passes it to the fix attempt.
    `MATCHERS` maps expect matchers back to plan checks (`not_to_be_hidden` ≡ visible, etc.).
 
 ### `backend/main.py` — API
@@ -199,16 +215,43 @@ locators[...], tests_by_case{case_id: func}, ready}`. Problem = `{level, file
 | `GET /api/plans/{id}/versions/{kind}/{v}` | one version (+ problems if plan) |
 | `GET /api/plans/{id}/diff?kind=&a=&b=` | unified diff |
 | `POST /api/plans/{id}/versions/{kind}/{v}/restore` | restore as new version |
+| `GET /api/inspections` | Recent inspections, newest plan status; rescans carry `rescan_of` |
+| `GET /api/inspections/{id}?current=true` | the plan's **current** inspection (after a repair: the renumbered rescan, `screenshot_id`) |
+| `POST /api/plans/{id}/runs` `{page_object_version, tests_version, tests?}` | **G2**: newest + ready + not stale, then runner `/run`; saves results, screenshots, videos |
+| `GET /api/plans/{id}/runs`, `GET /api/runs/{id}`, `GET /api/runs/{id}/files/{name}` | run history, one run, png/webm |
+| `POST /api/runs/{id}/results/{test}/review` `{note}` | mark a real failure |
+| `POST /api/runs/{id}/results/{test}/revise` `{feedback}` | model revises the case → new plan draft (`run_review`) |
+| `POST /api/plans/{id}/rescan` | Step 5: runner inspects again, `maintenance.compare`, stored as open rescan |
+| `GET /api/plans/{id}/rescans`, `GET /api/rescans/{id}` | rescan history, one rescan |
+| `POST /api/rescans/{id}/apply` `{choices}` | **G3**: only locator lines change (PO source `repair`); plan + tests untouched; returns affected tests |
 
 `_code_state(plan)`: latest PO + tests; `stale` = plan not approved or
-`approved_version != code's plan_version`; `ready = checks.ready and not stale`.
-Step 4 must only run code where `code.ready`, re-check server-side, and record exact
-versions in `runs`.
+`approved_version != code's plan_version`; `ready = checks.ready and not stale`; adds a
+warning for locators of elements marked `missing` (Step 5).
+`_plan_inspection(plan) -> (inspection, id)`: the plan's own inspection, or after an applied
+rescan the rescan renumbered with its `id_map` (+ kept missing elements). **Use it, not
+`load_inspection(plan["inspection_id"])`**: checks, codegen, validation, runs and revisions do.
+Approving a plan version whose intent changed (vs the last approved one) needs
+`acknowledge_changes: true` (409 with the list otherwise; `run_review.intent_changes`).
 
 Model-call log records: `purpose` ∈ (none for Phase 1, `plan_design`, `plan_refine`,
-`code_generate`, `code_fix`), plus ids, versions, counts, usage, `error` if failed.
+`code_generate`, `code_fix`, `run_revise`), plus ids, versions, counts, usage, `error` if failed.
 
-## 6. Runner (`runner/inspector.py`)
+### `backend/run_review.py` — Step 4: intent changes and revisions
+`intent_changes(old_plan, new_plan)` (cases/steps/expected removed, added, changed;
+`weakens` for removals and looser text values). `revise_case(...)` asks the model to revise
+one case from feedback + failure output; `ground_case` re-labels bases (observed only if the
+run output shows it, requirement only if the feedback says it).
+
+### `backend/maintenance.py` — Step 5: rescan comparison and repairs (no model)
+`score(old, new) -> (0..1, evidence)` (None for different kinds; weights in `WEIGHTS`);
+`compare(old, new, used, current)` → items with status unchanged/changed/ambiguous/missing
+(`MATCH_MIN` 0.35, `CONFIDENT` 0.6, `MARGIN` 0.1), candidates (score, evidence, locator,
+`located` = the old locator finds it), new elements; `resolve(comparison, choices)`;
+`id_map`, `renumber(new, ids, kept)`; `repair_page_object(source, props, repairs)` changes only
+locator + comment lines; `text_warnings`; `used_elements(plan)`.
+
+## 6. Runner (`runner/inspector.py`, `runner/executor.py`)
 
 `inspect_page(url, headless=False)`: validates http(s) → Chromium → `goto(load)` +
 best-effort `networkidle` (5 s) → `COLLECT_JS` (reads page, walks open shadow roots,
@@ -228,9 +271,14 @@ http_status, browser, scan_seconds, element_count, truncated, warnings[], elemen
 screenshot_png`. Iframes are not inspected (warning only).
 Stale note: the module docstring still shows a `"#login-form"` scope argument; scope was removed.
 
+`executor.run_tests(page_object, module, tests, target_url, selected, timeout_s)` (Step 4):
+temp folder, runner-owned `conftest.py` (blocks page loads to other hosts, timeouts),
+`python -I -m pytest --browser chromium --screenshot on --video on`, minimal env, process-group
+timeout, JUnit parsing → `{results, duration_s, error, blocked, exit_code, output, target}`.
+
 ## 7. Frontend (`frontend/`, no build step)
 
-Plain scripts loaded in order `app.js` → `plan.js` → `code.js`, sharing globals.
+Plain scripts loaded in order `app.js` → `plan.js` → `code.js` → `run.js` → `maintain.js`, sharing globals.
 - `app.js`: Inspect stage. `$`, `el`, `describe`, `state{data, selected}`, `scrollWithin`;
   shared model-progress helpers `withModelProgress(request(callId), show(text))`,
   `progressText`, `setWorking(node, on)` (animated `.working` bar; status setters must use
@@ -239,7 +287,9 @@ Plain scripts loaded in order `app.js` → `plan.js` → `code.js`, sharing glob
   testing goal `#goal` (in the "Ask the model" card since 2026-12-13, not the Inspect form:
   the scan never used it; it feeds /api/summarize and pre-fills an empty `#plan-goal` in
   `openPlan`, even when Plan was opened first),
-  `showStage(name)` for the stage bar (`inspect|plan|code`), "Ask the model".
+  `showStage(name)` for the stage bar (`inspect|plan|code|run|maintain`), "Ask the model",
+  Recent inspections (`loadRecent`, `reopenInspection` with `?current=true`), `shotUrl(data)`
+  (uses `screenshot_id` after a repair).
 - `plan.js`: Plan stage. `api(url, options)` fetch helper, `planUI{inspectionId, plan,
   version, draft, dirty}`, `openPlan/loadPlan/ensurePlan/design(refine)/savePlan/approvePlan`,
   `discardChanges` (back to newest saved version), Confirm/Undo on assumptions,
@@ -249,7 +299,10 @@ Plain scripts loaded in order `app.js` → `plan.js` → `code.js`, sharing glob
 - `code.js`: Code stage. `codeUI{planId, plan, code, files, text, active, module, calls}`;
   CodeMirror 5.65.18 from cdnjs with `plainEditor` fallback; `generateCode/saveCode`,
   checks list with jump-to-line, locators table, usage.
-- Known gap: after a browser reload the UI can't reopen an earlier inspection.
+- `run.js`: Run stage (Step 4). `runUI`; G2 approve-and-run with a test checklist, history,
+  results with screenshot/video, feedback (real bug / revise), revision card.
+- `maintain.js`: Maintain stage (Step 5). `maintainUI`; rescan, summary chips, before/after
+  screenshots, cards for used elements (evidence, ambiguity radios), other changes, G3, rerun.
 
 Colours: unticked element boxes blue (`--accent`), ticked violet (`--selected`, with ✓),
 hover orange (#d9480f), "ok/confirmed" green.
@@ -264,7 +317,10 @@ hover orange (#d9480f), "ok/confirmed" green.
 - `test_api.py` (FastAPI TestClient; runner faked with `FakeResponse`, model via
   `fake_model` fixture monkeypatching chat), `test_db.py`, `test_plan_design.py`,
   `test_codegen.py` (`fake_chat`), `test_code_check.py`, `test_progress.py` (registry,
-  streamed `chat` with a fake `httpx.stream`, progress API).
+  streamed `chat` with a fake `httpx.stream`, progress API), `test_executor.py` (Step 4;
+  real headless runs on a local page, skipped without Chromium), `test_run_review.py`,
+  `test_maintenance.py` (Step 5; `fixtures/practice_v1.json`/`v2.json` are real scans of the
+  practice site; one test scans it with a real browser).
 - `uv run` fails on this Windows machine because `.venv` is a Linux venv (from WSL/Docker)
   it can't delete. Don't delete it; run tests with
   `UV_PROJECT_ENVIRONMENT=<scratchpad>/venv uv run --frozen pytest`.
@@ -272,7 +328,7 @@ hover orange (#d9480f), "ok/confirmed" green.
   (`.env`); host Ollama has `qwen2.5:7b-instruct` and `qwen2.5:3b`, not `qwen2.5-coder:7b`.
   For live checks use other ports and a scratch `DATA_DIR`. The local Playwright Chromium
   (build 1248) doesn't match the locked Playwright, so a real runner needs `playwright install`.
-- No live browser or Ollama in tests.
+- No Ollama in tests; 7 tests start headless Chromium (skipped if it isn't installed).
 
 ## 9. Conventions observed
 
@@ -286,10 +342,7 @@ hover orange (#d9480f), "ok/confirmed" green.
 
 ## 10. What's next (from `docs/checklist.md`)
 
-Step 4 — Execution (G2): "Approve and run" only when `code.ready`; re-check server-side;
-`runs` row with exact versions; runner `POST /run` writes PO as `<module>.py` + tests as
-`test_<name>.py` to a temp dir, runs pytest + pytest-playwright (headed locally) with a
-timeout; block requests to other hosts; limited env; per-test outcome, message,
-screenshot, duration → `run_results`; feedback → model revises test → diff → approved
-rerun; loosened assertions flagged. Then Step 5 maintenance (rescan/compare/repair, G3),
-Step 6 versioning UI + timing averages, Step 7 practice site, Step 8 docs/submission.
+Step 6 — versioning UI (history, diff, restore per plan and code file; `repair` versions
+included) and timing averages (session/page model response time, test time apart, label
+missing token counts). Then Step 7 demo rehearsal on the practice site, Step 8
+docs/submission (rebuild and try the Docker images).

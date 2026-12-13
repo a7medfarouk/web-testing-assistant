@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Practice Shop – Sign in</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #f4f5f7; color: #1f2933; }
+  header { display: flex; align-items: center; height: 56px; padding: 0 24px; background: #243b53; color: #fff; }
+  header strong { font-size: 1.1rem; }
+  main { width: 340px; margin: 48px auto; padding: 24px 28px; background: #fff; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+  h1 { margin: 0 0 18px; font-size: 1.4rem; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; font-size: .9rem; }
+  input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #bcccdc; border-radius: 5px; font: inherit; }
+  .check { display: flex; gap: 6px; align-items: center; margin-top: 12px; font-weight: 400; }
+  .check label { margin: 0; font-weight: 400; }
+  button { width: 100%; margin-top: 18px; padding: 10px; border: 0; border-radius: 5px; background: #2f80ed; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  .links { display: flex; justify-content: space-between; margin-top: 14px; font-size: .85rem; }
+  #error { margin: 14px 0 0; color: #b42318; font-weight: 600; }
+  #error:empty { display: none; }
+</style>
+</head>
+<body>
+<header><strong>Practice Shop</strong></header>
+<main>
+  <h1>Sign in</h1>
+  <form id="login-form" novalidate>
+    <label for="username">Username</label>
+    <input id="username" name="username" type="text" placeholder="Your username" autocomplete="off">
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" placeholder="Your password" autocomplete="off">
+    <div class="check">
+      <input id="remember" name="remember" type="checkbox">
+      <label for="remember">Remember me</label>
+    </div>
+    <button id="login-btn" type="submit">Sign in</button>
+  </form>
+  <p id="error" role="alert"></p>
+  <div class="links">
+    <a href="/forgot">Forgot password?</a>
+  </div>
+</main>
+<script src="/login.js"></script>
+</body>
+</html>

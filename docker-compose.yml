@@ -98,3 +98,14 @@ services:
       - ./data:/app/data
     ports:
       - "${BACKEND_PORT:-8000}:8000"
+
+  # ── Practice site (Step 5): a login page in two versions, for the rescan demo ──
+  # Inspect http://practice:8002/ (the runner's view); switch versions at http://localhost:8002/admin
+  practice:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    command: ["uvicorn", "practice.server:app", "--host", "0.0.0.0", "--port", "8002"]
+    ports:
+      - "${PRACTICE_PORT:-8002}:8002"

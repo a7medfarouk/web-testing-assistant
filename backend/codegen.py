@@ -131,6 +131,14 @@ def choose_locator(element):
     return (stable or unique)[0]
 
 
+def element_comment(element, loc):
+    """The comment line above a locator in the page object: element, strategy, quality."""
+    quality = "unique, stable" if loc.get("stable", True) else "unique, FRAGILE (position-based)"
+    shown = describe_element(element).partition(" · ")[2]
+    return (f"        # element #{element['id']} · <{element['tag']}>" + (f" {shown}" if shown else "")
+            + f" · {loc.get('strategy', '?')} · {quality}")
+
+
 def used_elements(plan, inspection):
     """Elements the plan's steps and element checks use, in page order."""
     ids = set()
@@ -186,14 +194,8 @@ def build_page_object(plan, inspection, inspection_id, plan_id, plan_version):
     ]
     for element in elements:
         loc = choose_locator(element)
-        quality = "unique, stable" if loc.get("stable", True) else "unique, FRAGILE (position-based)"
         prop = names[element["id"]]
-        shown = describe_element(element).partition(" · ")[2]
-        lines += [
-            f"        # element #{element['id']} · <{element['tag']}>" + (f" {shown}" if shown else "")
-            + f" · {loc.get('strategy', '?')} · {quality}",
-            f"        self.{prop} = page.{loc['code']}",
-        ]
+        lines += [element_comment(element, loc), f"        self.{prop} = page.{loc['code']}"]
         api.append(f"{prop}: Locator of {describe_element(element)}.")
     lines += [
         '        self.body = page.locator("body")',
@@ -240,8 +242,8 @@ SYSTEM_PROMPT = (
     "You write pytest tests for Playwright (Python, sync API) using a given page object. Rules:\n"
     "- Write exactly one test function per test case. Its name starts with the case's "
     "function_name_starts_with, followed by a short snake_case title. It takes one argument: page.\n"
-    "- First line of the body: a docstring '<case id> · <case title>'. Then create the page "
-    "object, call open(), do the steps in order, then assert every expected result.\n"
+    "- Don't write a docstring: it is added for you. Create the page object, call open(), "
+    "do the steps in order, then assert every expected result.\n"
     "- Use ONLY the page object members listed. Never use page.locator, page.get_by_*, "
     "page.goto or any other page method directly.\n"
     "- Write each expected result exactly as the mapping says, with the exact expected value. "
@@ -347,7 +349,44 @@ def clean_function(code):
         code = code.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "    ")
     code = re.sub(r"^```[a-zA-Z]*\n|```\s*$", "", code, flags=re.M)
     code = "\n".join(line.rstrip() for line in code.splitlines())
-    return textwrap.dedent(code).strip()
+    code = textwrap.dedent(code).strip()
+    # "def test_x(page): login = ..." followed by an indented body is a syntax error that
+    # small models make: move the statement to its own line.
+    lines = code.split("\n")
+    m = re.match(r"^(def \w+\(.*\)\s*(?:->\s*[\w.]+\s*)?:)\s*(\S.*)$", lines[0]) if lines else None
+    if m and len(lines) > 1 and lines[1].startswith((" ", "\t")):
+        indent = lines[1][:len(lines[1]) - len(lines[1].lstrip())]
+        lines[0:1] = [m.group(1), indent + m.group(2)]
+        code = "\n".join(lines)
+    return code
+
+
+QUOTES = ('"""', "'''", '"', "'")
+
+
+def with_docstring(code, case):
+    """Put the docstring '<case id> · <title>' under the def line, written in plain code.
+
+    Small models often break a docstring they write themselves (e.g. open with three quotes
+    and close with one), which makes the whole file a syntax error. A string line the model
+    put first in the body is dropped: up to its closing quotes if they come within a few
+    lines, else only that line.
+    """
+    lines = code.split("\n")
+    if not lines or not lines[0].lstrip().startswith("def "):
+        return code
+    body = lines[1:]
+    first = body[0].strip() if body else ""
+    if first.startswith(QUOTES):
+        quote = next(q for q in QUOTES if first.startswith(q))
+        end = 1
+        if len(quote) == 3 and quote not in first[3:]:
+            close = next((i for i, line in enumerate(body[1:6], start=1) if quote in line), None)
+            end = close + 1 if close is not None else 1
+        body = body[end:]
+    indent = next((l[:len(l) - len(l.lstrip())] for l in body if l.strip()), "    ")
+    title = f"{case['id']} · {case['title']}".replace("\\", "/").replace('"', "'")
+    return "\n".join([lines[0], f'{indent}"""{title}"""'] + body)
 
 
 def assemble_tests(header, plan, reply):
@@ -359,7 +398,7 @@ def assemble_tests(header, plan, reply):
                 clean_function(item["code"]))
     ordered = []
     for case in plan["cases"]:
-        ordered += by_case.pop(case["id"].upper(), [])
+        ordered += [with_docstring(code, case) for code in by_case.pop(case["id"].upper(), [])]
     for extra in by_case.values():
         ordered += extra
     return header + "\n\n" + "\n\n\n".join(ordered) + "\n"

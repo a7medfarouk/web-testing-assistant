@@ -445,7 +445,7 @@ function renderCodePreview() {
   if (!data?.has_screenshot) return;
   const img = $("code-shot");
   img.onload = drawCodeBoxes;
-  img.src = `/api/inspections/${encodeURIComponent(data.inspection_id)}/screenshot`;
+  img.src = shotUrl(data);
 }
 
 function drawCodeBoxes() {

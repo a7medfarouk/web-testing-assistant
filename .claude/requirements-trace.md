@@ -1,7 +1,7 @@
 # Requirements trace (course brief → code)
 
 Source: `GenAI_Fall26_project.pdf` (4 pages). Checked against the code on 2026-12-13 at
-commit `a0e3b85` (Phase 2 Step 3 done). The requirements are paraphrased here; the PDF is
+commit `a0e3b85` (Phase 2 Step 3 done); Step 4 and Step 5 rows updated 2026-12-13 after Step 5. The requirements are paraphrased here; the PDF is
 authoritative. **Before planning or closing a step, re-read the rows for that step and
 the "Gaps not on the checklist" section.**
 
@@ -54,21 +54,21 @@ autonomy earn nothing extra.** Expect a code discussion at both submissions.
 | Verify locators against observed elements before running | ✅ | `code_check.read_page_object` (observed + unique) |
 | Code review | ✅ | `code.js` (CodeMirror, problems, locators table) |
 
-### Execution and review (4) — Step 4 ❌
+### Execution and review (4) — Step 4 ✅ (headless by decision)
 | Requirement | Status | Note |
 |---|---|---|
-| Run approved tests in an **isolated runner** with a **visible browser** | ❌ | Docker runner is headless, so the demo must use local mode (headed). Needs pytest-playwright (not in deps yet) |
-| Show pass/fail, **screenshots**, failure details | ❌ | `runs` / `run_results` tables exist (with a `screenshot` column), but no API or UI yet |
-| Tester feedback → test revision → **approved rerun** | ❌ | See gap G-4 |
+| Run approved tests in an **isolated runner** with a **visible browser** | 🟡 | Isolated runner and G2 done (`runner/executor.py`, `POST /api/plans/{id}/runs`). **Headless by the team's decision**, with a screenshot and video of every test instead of a live window: explain at the demo (G-6) |
+| Show pass/fail, **screenshots**, failure details | ✅ | Run tab: outcome, time, screenshot, video, message, details, blocked navigations |
+| Tester feedback → test revision → **approved rerun** | ✅ | Feedback → model revises the plan case → confirm intent changes → G1 → regenerate → G2 rerun of chosen tests (G-4, G-5 done) |
 
-### Assisted maintenance (4) — Step 5 ❌
+### Assisted maintenance (4) — Step 5 ✅
 | Requirement | Status | Note |
 |---|---|---|
-| Rescan when the tester asks; compare the stored inspection with the modified page | ❌ | See gap G-3 |
-| Flag changes; propose locator repairs **with evidence** | ❌ | |
-| Apply approved repairs (G3) **without changing test intent** | ❌ | Reuse `check_intent`: a repair may only change page-object locators |
-| Ask for clarification on ambiguous matches (clarification is a valid outcome) | ❌ | |
-| Rerun the affected test | ❌ | See gap G-5 |
+| Rescan when the tester asks; compare the stored inspection with the modified page | ✅ | Maintain tab, `POST /api/plans/{id}/rescan`, `maintenance.compare` (plain code) |
+| Flag changes; propose locator repairs **with evidence** | ✅ | unchanged / changed / ambiguous / missing / new; score + evidence per candidate; screenshots side by side |
+| Apply approved repairs (G3) **without changing test intent** | ✅ | `POST /api/rescans/{id}/apply`: only locator lines change (`repair` version); plan and tests untouched |
+| Ask for clarification on ambiguous matches (clarification is a valid outcome) | ✅ | "Which element is … now?", candidates or "none of these"; G3 waits for the answer |
+| Rerun the affected test | ✅ | Run tab opens with the affected tests ticked (G2) |
 
 ### Versioning and visibility (2) — Steps 1 and 6
 | Requirement | Status | Note |
@@ -84,11 +84,11 @@ Reproducible setup; docs for architecture, resources and limitations; full demo;
 to explain the assistant code **and** the generated tests.
 
 ### Required demo sequence (Phase 2)
-1. Inspect → 2. review and approve cases ✅ → 3. review code ✅ → 4. approve execution ❌ → 5. inspect
-results ❌ → 6. give feedback ❌ → 7. revise and rerun ❌ → 8. rescan the modified site ❌ → 9. find a
-locator change ❌ → 10. approve a repair ❌ → 11. rerun the affected test ❌.
-Also show: **an ambiguous change** where the assistant asks the tester ❌, **a diff between
-versions** 🟡 (API only), **a restore** 🟡 (API only).
+1. Inspect → 2. review and approve cases ✅ → 3. review code ✅ → 4. approve execution ✅ → 5. inspect
+results ✅ → 6. give feedback ✅ → 7. revise and rerun ✅ → 8. rescan the modified site ✅ (practice
+site v1/v2) → 9. find a locator change ✅ → 10. approve a repair ✅ → 11. rerun the affected test ✅.
+Also show: **an ambiguous change** where the assistant asks the tester ✅ (the practice site's
+Sign in button), **a diff between versions** 🟡 (API only), **a restore** 🟡 (API only).
 
 ### Phase 2 submission
 Source and setup; model/resource config; architecture and limitations; **approved test
@@ -102,12 +102,12 @@ end-to-end demo video. `data/` is gitignored, so the plans, code, runs, inspecti
 |---|---|---|
 | Reference only observed elements; check locator uniqueness for actions | ✅ | `validate_plan`, `code_check` |
 | Separate page observations from assumed business rules; confirm expected behaviour | ✅ | `basis`, `downgrade_unfounded_bases`, assumptions must be confirmed |
-| Meaningful assertions; real failures stay visible; never weaken assertions or change intent to get a pass | 🟡 | `check_intent` blocks weakening in code. Step 4 revisions and Step 5 repairs must go through it too |
-| Show evidence for repairs; ask for guidance when several candidates fit | ❌ | Step 5 |
-| Browser and tests run apart from the core app, in a restricted runner/container with **controlled filesystem access** | 🟡 | The inspection is isolated (runner process, non-root container, no volume). Test execution is Step 4 |
-| **Limit execution to the approved target**; **no unrestricted host commands** | 🟡 | Generated code can't navigate elsewhere (`URL` check, banned `goto`/`route`/`evaluate`). The runner still needs network blocking and fixed pytest arguments (Step 4). `/inspect` accepts any http(s) URL, which is fine for inspection |
+| Meaningful assertions; real failures stay visible; never weaken assertions or change intent to get a pass | ✅ | `check_intent` (extra assertions are errors since Step 5); Step 4 revisions need confirmed intent changes; Step 5 repairs touch only locators; "Real bug in the page" keeps failures |
+| Show evidence for repairs; ask for guidance when several candidates fit | ✅ | Step 5 evidence lists and ambiguity question |
+| Browser and tests run apart from the core app, in a restricted runner/container with **controlled filesystem access** | ✅ | Runner process/container; each run in a fresh temp folder with a minimal environment (Step 4) |
+| **Limit execution to the approved target**; **no unrestricted host commands** | ✅ | Page loads to other hosts blocked by the runner's conftest; fixed pytest command, `python -I`, code checks (Step 4). `/inspect` accepts any http(s) URL, which is fine for inspection |
 | Page content is data, not instructions | ✅ | `textContent`; rule in every prompt |
-| Show **model response time apart from browser/test time** | 🟡 | Inspection `scan_seconds` is shown apart; test run time comes in Step 4 |
+| Show **model response time apart from browser/test time** | ✅ | Run summary shows test time apart; each model call shows its own (averages: Step 6) |
 | Use provider token counts; **label any estimates** | 🟡 | See gap G-2 |
 | Document rate limits and resource constraints | ❌ | Step 8 |
 | **Distinguish reused results from fresh calls** | ❌ | Step 6. Needs a definition of "reused" first (e.g. a saved plan or code version shown again without a model call, or a cached inspection) |
@@ -116,6 +116,8 @@ end-to-end demo video. `data/` is gitignored, so the plans, code, runs, inspecti
 
 All eight were added to `docs/checklist.md` on 2026-12-13, marked *brief check*, under
 the step they belong to. Tick them there; update this list only if the analysis changes.
+**Resolved:** G-3 (Step 5: `id_map` + current inspection), G-4 and G-5 (Step 4). G-6 is
+answered by a decision (headless, with screenshots and videos). Open: G-1, G-2, G-7, G-8.
 
 - **G-1 Multi-page workflows (⚠ evaluation risk).** A plan is tied to one inspection,
   meaning one page. `code_check` requires the page object `URL` to equal that page, and

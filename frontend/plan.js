@@ -591,7 +591,7 @@ function renderPlanPreview() {
   $("plan-preview-card").hidden = !data.has_screenshot;
   if (!data.has_screenshot) return;
   img.onload = drawPlanBoxes;
-  img.src = `/api/inspections/${encodeURIComponent(data.inspection_id)}/screenshot`;
+  img.src = shotUrl(data);
 }
 
 function drawPlanBoxes() {

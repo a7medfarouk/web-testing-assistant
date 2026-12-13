@@ -21,6 +21,7 @@ function updateRunStage(plan, code) {
   const open = Boolean(plan && code && (code.ready || code.tests_version));
   btn.disabled = !open;
   btn.title = open ? "Approve and run the tests, see results" : "Generate code that passes the checks first";
+  updateMaintainStage(plan, code); // maintain.js
 }
 
 // ---------- loading ----------

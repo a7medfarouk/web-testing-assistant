@@ -14,6 +14,7 @@ A web assistant that helps a tester inspect a page. In Phase 1 the tester gives 
 | Local model | Ollama, `qwen2.5-coder:7b` | Reads the selected elements and returns a short summary and one suggested next action. |
 | State storage | `data/` | JSON files: one per inspection (plus its screenshot), and a log of model calls. SQLite (`data/assistant.db`): test plans, versions of the test cases and code, and test runs. |
 | Target website | any `http(s)` page | The page being tested. Only the runner talks to it. |
+| Practice site | `practice/` | A login page in two versions (port 8002), to demo rescans and repairs. |
 
 The backend never touches the target page. It only talks to the runner, the model and the storage.
 
@@ -58,6 +59,19 @@ The backend never touches the target page. It only talks to the runner, the mode
     - **test is wrong:** the model revises that case from the feedback and the failure output (`backend/run_review.py`), as a new plan draft. The expected results' basis is checked against the run output and the feedback.
 22. Approving a plan version that changes what the tests do or check (compared with the last approved version) needs the tester to confirm the listed changes. Then the code is regenerated (13–17), and the tester approves the rerun (G2) of all or only the affected tests. Details: `docs/phase2-step4-execution.md`.
 
+### Maintenance (Phase 2, Step 5)
+
+23. On the **Maintain** screen the tester clicks **Rescan page** (`POST /api/plans/{id}/rescan`). The runner inspects the plan's URL again, and the backend saves it as a new inspection.
+24. `backend/maintenance.py` compares it with the inspection the code uses now, in plain code with no model. Each old element is scored against the new elements of the same kind, and comes out as:
+    - **unchanged**;
+    - **changed:** a best candidate scoring at least 0.6 and more than 0.1 ahead of the next one;
+    - **ambiguous:** anything else with a candidate;
+    - **missing**.
+    Every candidate carries its evidence. The comparison is stored in `rescans`.
+25. The tester reviews it (screenshots side by side, evidence) and answers every ambiguous element the tests use.
+26. **G3** (`POST /api/rescans/{id}/apply`) changes only the repaired locator lines, in a new `page_object` version (source `repair`). The plan and the tests file stay as they are. The rescan stores `id_map` (rescan element → plan element number). From then on, the code checks, code generation and plan validation use the rescan renumbered to the plan's numbers. A used element that is missing stays, marked, so only its own tests fail.
+27. The Run screen opens with the affected tests ticked, and their rerun is approved with G2 (18–20). Details: `docs/phase2-step5-maintenance.md`.
+
 ## What the inspection contains
 
 For every interactive element (links, buttons, inputs, selects, textareas, elements with ARIA roles, open shadow DOM):
@@ -95,7 +109,7 @@ The diagram shows three approval gates for Phase 2:
 - **G1 (built in Step 2):** the tester approves a specific version of the test plan before code is generated. Approval is refused while the plan has errors, unanswered questions or unconfirmed assumptions, and any later edit sends the plan back to draft.
 - **G2 (built in Step 4):** the tester approves before generated tests are run. Only the newest code, with no check errors and belonging to the currently approved plan, can be approved, and the run records exactly which versions were approved. Each rerun needs its own approval.
 - **Intent changes (Step 4):** approving a plan version that removes, loosens or changes what the approved tests check needs an explicit confirmation of the listed changes, so a test is never weakened to make it pass without the tester seeing it.
-- **G3:** the tester approves before any repair to a test is applied.
+- **G3 (built in Step 5):** the tester approves before any repair is applied. Every ambiguous element the tests use must be answered first. The approval changes only locator lines in a new page object version; the plan and the tests file stay as they are, so the test intent is preserved.
 
 ## How later phases use the inspection data
 
@@ -103,8 +117,8 @@ Every inspection is saved, so later steps can refer to what was actually observe
 
 - **Test design and code generation:** test cases refer to element ids from the saved inspection. The generated page object uses their unique, stable locators exactly as observed, and every locator is checked against the inspection before anything runs.
 - **Execution:** the runner runs approved tests in its own process (headless, temporary folder, minimal environment, timeout), and page loads may only go to the inspected page's host. In Docker the runner is a separate non-root container without the data volume; run locally, it is a normal process of the user, with the same per-run limits.
-- **Maintenance:** a rescan will be compared with the saved inspection to find changed or missing locators and propose repairs, which the tester approves (G3).
-- **Storage:** inspections stay as JSON files. Phase 2 adds SQLite (`backend/db.py`) with four tables: `plans`, `artifact_versions` (every version of the test plan, page object and tests, never overwritten), `runs` and `run_results`. Restoring a version saves it again as the newest version, so history is never lost. See `docs/phase2-step1-storage.md`.
+- **Maintenance:** a rescan is compared with the inspection the code uses, to find changed, ambiguous, missing and new elements and propose locator repairs with evidence, which the tester approves (G3). Element numbers change on every scan, so an applied rescan stores the mapping to the plan's numbers.
+- **Storage:** inspections stay as JSON files. Phase 2 adds SQLite (`backend/db.py`) with five tables: `plans`, `artifact_versions` (every version of the test plan, page object and tests, never overwritten), `runs`, `run_results` and `rescans` (Step 5). Restoring a version saves it again as the newest version, so history is never lost. See `docs/phase2-step1-storage.md`.
 
 ## Resources and limits
 
@@ -116,6 +130,7 @@ Every inspection is saved, so later steps can refer to what was actually observe
 - **Code generation calls (Phase 2):** same settings, plus at most one fix attempt. Measured with `qwen2.5-coder:7b` on an Apple M1 Pro: 5–16 s per call, 740–970 prompt tokens and 120–330 output tokens for 1–3 cases; a fix attempt adds about 1,350 prompt tokens and 14 s. In 5 of 6 live generations the code passed the checks first time.
 - **Runner:** the scan stops at 300 elements, text and labels are cut at 80 characters, and the runner waits up to 5 s for the page to go idle. The backend waits up to 120 s for the runner.
 - **Revision calls (Phase 2, Step 4):** about 1,180 prompt / 240 output tokens and 15 s for one case.
+- **Rescans (Phase 2, Step 5):** no model; about 1 s for the 5–6 element practice page (the inspection time). The comparison itself takes milliseconds.
 - **Test runs:** headless Chromium; about 2–7 s per Login Portal test (13 s for two failing tests, which wait for their 5 s check timeouts). Screenshots are about 10–13 KB and videos 20–100 KB per test.
 - **Not covered yet:** iframes are not inspected, and the model may ignore part of a very large prompt because of its context size.
 

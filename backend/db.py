@@ -79,6 +79,21 @@ CREATE TABLE IF NOT EXISTS run_results (
     feedback   TEXT,
     reviewed_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS rescans (
+    id                  INTEGER PRIMARY KEY,
+    plan_id             INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    base_inspection_id  TEXT NOT NULL,
+    new_inspection_id   TEXT NOT NULL,
+    comparison          TEXT NOT NULL,
+    status              TEXT NOT NULL CHECK (status IN ('open', 'applied', 'superseded')),
+    created_at          TEXT NOT NULL,
+    choices             TEXT,
+    id_map              TEXT,
+    repairs             TEXT,
+    page_object_version INTEGER,
+    applied_at          TEXT
+);
 """.replace("ARTIFACT_VERSIONS_COLUMNS", ARTIFACT_VERSIONS_COLUMNS)
 
 
@@ -427,3 +442,81 @@ def list_runs(plan_id):
             (plan_id,),
         ).fetchall()
     return [{**_run_row(r), "passed": r["passed"] or 0, "failed": r["failed"] or 0} for r in rows]
+
+
+# ---------- Step 5: rescans and repairs (gate G3) ----------
+
+def _rescan_row(row):
+    rescan = dict(row)
+    for key in ("comparison", "choices", "repairs"):
+        rescan[key] = json.loads(rescan[key]) if rescan.get(key) else None
+    # JSON object keys are strings; element ids are ints
+    rescan["id_map"] = ({int(k): v for k, v in json.loads(rescan["id_map"]).items()}
+                        if rescan.get("id_map") else None)
+    return rescan
+
+
+def create_rescan(plan_id, base_inspection_id, new_inspection_id, comparison):
+    """Record a rescan and its comparison. Older open rescans of the plan are superseded."""
+    if get_plan(plan_id) is None:
+        raise LookupError("Plan not found.")
+    with _connect() as conn:
+        conn.execute("UPDATE rescans SET status = 'superseded' WHERE plan_id = ? AND status = 'open'",
+                     (plan_id,))
+        cur = conn.execute(
+            "INSERT INTO rescans (plan_id, base_inspection_id, new_inspection_id, comparison, status, "
+            "created_at) VALUES (?, ?, ?, ?, 'open', ?)",
+            (plan_id, base_inspection_id, new_inspection_id, json.dumps(comparison), _now()),
+        )
+        rescan_id = cur.lastrowid
+    return get_rescan(rescan_id)
+
+
+def get_rescan(rescan_id):
+    with _connect() as conn:
+        row = conn.execute("SELECT * FROM rescans WHERE id = ?", (rescan_id,)).fetchone()
+    return _rescan_row(row) if row else None
+
+
+def list_rescans(plan_id):
+    """The plan's rescans, newest first, without their comparisons."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT id, plan_id, base_inspection_id, new_inspection_id, status, created_at, "
+            "page_object_version, applied_at FROM rescans WHERE plan_id = ? ORDER BY id DESC",
+            (plan_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def latest_applied_rescan(plan_id):
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM rescans WHERE plan_id = ? AND status = 'applied' ORDER BY id DESC LIMIT 1",
+            (plan_id,),
+        ).fetchone()
+    return _rescan_row(row) if row else None
+
+
+def rescan_of_inspection(inspection_id):
+    """The rescan that made this inspection, or None (to label it in Recent inspections)."""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT id, plan_id, base_inspection_id, status FROM rescans WHERE new_inspection_id = ?",
+            (inspection_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def apply_rescan(rescan_id, choices, id_map, repairs, page_object_version=None):
+    """Gate G3: record the tester's answers, the element mapping and the repairs."""
+    with _connect() as conn:
+        cur = conn.execute(
+            "UPDATE rescans SET status = 'applied', choices = ?, id_map = ?, repairs = ?, "
+            "page_object_version = ?, applied_at = ? WHERE id = ? AND status = 'open'",
+            (json.dumps(choices), json.dumps(id_map), json.dumps(repairs), page_object_version,
+             _now(), rescan_id),
+        )
+        if cur.rowcount == 0:
+            raise LookupError("No open rescan with this id.")
+    return get_rescan(rescan_id)

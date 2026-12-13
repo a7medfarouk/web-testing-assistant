@@ -373,9 +373,10 @@ class _TestReader:
             target = self._target(inner[0]) if len(inner) == 1 else None
             check = MATCHERS.get(matcher)
             if target is None or check is None:
-                self.problems.append(_problem(WARNING, TESTS, node.lineno,
+                self.problems.append(_problem(ERROR, TESTS, node.lineno,
                                               f"Assertion '{ast.unparse(node)}' doesn't match any kind "
-                                              "of expected result, so it can't be checked against the plan.",
+                                              "of expected result, so it can't be checked against the plan. "
+                                              "Remove it.",
                                               self.case_id))
                 return
             element_id = target[1] if target[0] == "element" else None
@@ -405,9 +406,9 @@ class _TestReader:
                 if value is not None:
                     self.assertions.append(("alert_text", None, value, node.lineno))
                     return
-        self.problems.append(_problem(WARNING, TESTS, node.lineno,
+        self.problems.append(_problem(ERROR, TESTS, node.lineno,
                                       f"'assert {ast.unparse(test)}' doesn't match any kind of expected "
-                                      "result, so it can't be checked against the plan.", self.case_id))
+                                      "result, so it can't be checked against the plan. Remove it.", self.case_id))
 
 
 def _check_test_rules(tree, po, problems):
@@ -541,7 +542,7 @@ def check_intent(tree, po, plan, problems):
                 problems.append(_problem(WARNING, TESTS, hit[3],
                                          f"Expected result {n} is checked before the last step.", cid))
         for check, element_id, value, line in remaining:
-            problems.append(_problem(WARNING, TESTS, line,
+            problems.append(_problem(ERROR, TESTS, line,
                                      f"Assertion {_describe(check, element_id, value)} isn't in the approved "
                                      "case.", cid))
 

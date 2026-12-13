@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Practice site – version</title>
+<style>body { font-family: system-ui, sans-serif; margin: 48px auto; width: 480px; } button { margin-right: 8px; padding: 8px 14px; }</style>
+</head>
+<body>
+<h1>Practice site</h1>
+<p>The login page at <a href="/">/</a> is now <strong>version {{version}}</strong>.</p>
+<form method="post" action="/admin/version/1" style="display:inline"><button>Switch to v1</button></form>
+<form method="post" action="/admin/version/2" style="display:inline"><button>Switch to v2 (changed page)</button></form>
+<p>v2 renames the username field, moves the "Sign in" name to a header button, removes "Remember me" and adds a "Create an account" link.</p>
+</body>
+</html>

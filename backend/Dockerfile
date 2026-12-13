@@ -21,6 +21,8 @@ ENV PATH="/opt/venv/bin:$PATH"
 # main.py serves ../frontend, so both folders must sit side by side.
 COPY backend ./backend
 COPY frontend ./frontend
+# The practice site (Step 5 demo) runs from this image too, as its own service.
+COPY practice ./practice
 
 RUN useradd --system --uid 10001 app \
     && mkdir /app/data \

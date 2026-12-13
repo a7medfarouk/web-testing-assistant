@@ -66,7 +66,9 @@ function stateCell(item) {
   const td = el("td", "state");
   td.append(
     el("span", "chip" + (item.visible ? "" : " off"), item.visible ? "visible" : "hidden"),
-    el("span", "chip" + (item.enabled ? "" : " off"), item.enabled ? "enabled" : "disabled")
+    el("span", "chip" + (item.enabled ? "" : " off"), item.enabled ? "enabled" : "disabled"),
+    // kept after a repair (Step 5): the code still uses it, but the last rescan didn't find it
+    ...(item.missing ? [el("span", "chip off", "not found in the last rescan")] : [])
   );
   if (item.form) td.append(el("span", "chip", `form: ${item.form}`));
   return td;
@@ -213,7 +215,7 @@ function renderPreview(data) {
     return;
   }
   shotImg.onload = drawBoxes;
-  shotImg.src = `/api/inspections/${encodeURIComponent(data.inspection_id)}/screenshot`;
+  shotImg.src = shotUrl(data);
   $("shot-wrap").scrollTop = 0;
 }
 
@@ -252,7 +254,16 @@ function renderReport(data) {
 // ---------- stages (Inspect, Plan, ...) ----------
 
 const stageButtons = document.querySelectorAll(".stage[data-stage]");
-const stageViews = { inspect: $("stage-inspect"), plan: $("stage-plan"), code: $("stage-code"), run: $("stage-run") };
+const stageViews = {
+  inspect: $("stage-inspect"), plan: $("stage-plan"), code: $("stage-code"), run: $("stage-run"),
+  maintain: $("stage-maintain"),
+};
+
+// The screenshot of an inspection. After a repair (Step 5) the plan works with a rescan:
+// screenshot_id then names the rescan, while inspection_id stays the plan's own.
+function shotUrl(data) {
+  return `/api/inspections/${encodeURIComponent(data.screenshot_id || data.inspection_id)}/screenshot`;
+}
 
 function showStage(name) {
   for (const btn of stageButtons) {
@@ -265,6 +276,7 @@ function showStage(name) {
   if (name === "plan") openPlan(); // in plan.js
   if (name === "code") openCode(); // in code.js
   if (name === "run") openRun(); // in run.js
+  if (name === "maintain") openMaintain(); // in maintain.js
 }
 
 for (const btn of stageButtons) {
@@ -434,9 +446,15 @@ async function loadRecent() {
         el("span", "recent-title", item.title || "(untitled page)"),
         el("span", "muted", `${host} · ${(item.scanned_at || "").replace("T", " ").slice(0, 16)}`)
       );
-      if (item.plan) btn.append(el("span", "recent-plan " + item.plan.status, `plan ${item.plan.status}`));
+      // A rescan (Step 5) belongs to a plan: clicking it opens that plan's inspection.
+      const opens = item.rescan_of?.inspection_id || item.inspection_id;
+      if (item.rescan_of) {
+        btn.append(el("span", "recent-plan rescan", `rescan for plan #${item.rescan_of.plan_id} · ${item.rescan_of.status}`));
+      } else if (item.plan) {
+        btn.append(el("span", "recent-plan " + item.plan.status, `plan ${item.plan.status}`));
+      }
       if (state.data?.inspection_id === item.inspection_id) btn.classList.add("current");
-      btn.addEventListener("click", () => reopenInspection(item.inspection_id));
+      btn.addEventListener("click", () => reopenInspection(opens));
       li.append(btn);
       return li;
     }));
@@ -449,7 +467,8 @@ async function reopenInspection(id) {
   statusEl.className = "";
   statusEl.textContent = "Opening...";
   try {
-    const response = await fetch(`/api/inspections/${encodeURIComponent(id)}`);
+    // current=true: after a repair, the rescan with the plan's element numbers (Step 5)
+    const response = await fetch(`/api/inspections/${encodeURIComponent(id)}?current=true`);
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Could not open it");
     urlInput.value = data.url;

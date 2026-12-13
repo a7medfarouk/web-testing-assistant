@@ -194,8 +194,9 @@ def test_reordered_steps_are_errors():
 
 def test_a_weakened_assertion_is_an_error():
     result = run(make_tests(TC1.replace('"validation failed"', '"failed"'), TC2))
-    only_error(result, "Expected result 1 (alert_text = 'validation failed') is not asserted")
-    assert "isn't in the approved case" in messages(result, "warning")[0]
+    found = errors(result)
+    assert len(found) == 2 and "Expected result 1 (alert_text = 'validation failed') is not asserted" in found[0]
+    assert "Assertion alert_text = 'failed' isn't in the approved case" in found[1]
 
 
 def test_a_removed_assertion_is_an_error():
@@ -205,7 +206,14 @@ def test_a_removed_assertion_is_an_error():
 
 def test_a_reversed_assertion_is_an_error():
     tc2 = TC2.replace("to_be_visible()", "to_be_hidden()")
-    only_error(run(make_tests(TC1, tc2)), "is not asserted")
+    found = errors(run(make_tests(TC1, tc2)))
+    assert len(found) == 2 and "is not asserted" in found[0] and "isn't in the approved case" in found[1]
+
+
+def test_an_extra_assertion_is_an_error():
+    # Seen live: the 7B added a URL check for https://example.com/login that no case asked for.
+    tc1 = TC1.replace("    assert ", "    expect(login_portal.page).to_have_url(re.compile(re.escape(\"https://example.com\")))\n    assert ", 1)
+    only_error(run(make_tests(tc1, TC2)), "Assertion url_contains = 'https://example.com' isn't in the approved case")
 
 
 def test_an_assertion_before_the_steps_is_a_warning():

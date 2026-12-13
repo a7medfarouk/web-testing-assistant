@@ -2,26 +2,28 @@
 
 Progress against the course brief (Phase 1 and Phase 2), so anyone on the team can see what is done and where to pick up. Update it at the end of every step.
 
-**Last updated:** 2026-12-13, after merging the brief check into Phase 2 Step 4 (execution and review, G2).
+**Last updated:** 2026-12-13, after Phase 2 Step 5 (assisted maintenance, G3).
 
 ## Where to pick up
 
-**Next:** [Step 5 — Maintenance (G3)](#step-5--maintenance-g3-next).
+**Next:** [Step 6 — Versioning UI and timing](#step-6--versioning-ui-and-timing-next).
 
-Before starting Step 5:
+Before starting Step 6:
 
-1. Run `uv sync` and `uv run pytest`. It should end with **208 passed**. 6 tests start headless Chromium on a local page; they skip if Playwright's Chromium isn't installed (`uv run playwright install chromium`).
-2. Step 4 was checked live with `qwen2.5-coder:7b` on an Apple M1 Pro, following the brief's demo sequence:
-   1. run, with a test failing on a wrong requirement;
-   2. feedback, then a model revision (15 s);
-   3. confirm the changes, approve (G1) and regenerate;
-   4. rerun only that test, and it passed.
-   Results and what the live check changed: [phase2-step4-execution.md §10](phase2-step4-execution.md#10-tests).
-3. Read [phase2-step4-execution.md §12](phase2-step4-execution.md#12-how-step-5-uses-this) for what Step 5 can reuse:
-   - a repair is a new `page_object` version with source `repair`;
-   - selected reruns already work;
-   - `intent_changes` must stay empty for a locator-only repair.
-4. **Open:** the Docker images weren't rebuilt and tried after Step 4, and the runner image now needs `pytest-playwright`. Do this before the submission (Step 8) at the latest.
+1. Run `uv sync` and `uv run pytest`. It should end with **253 passed**. 7 tests start headless Chromium (6 on a local page, 1 on the practice site); they skip if Playwright's Chromium isn't installed (`uv run playwright install chromium`).
+2. Step 5 was checked live through the whole demo sequence on the **practice site** (`uv run uvicorn practice.server:app --port 8002`, switch versions at `/admin`):
+   1. tests pass on v1;
+   2. on v2 they fail;
+   3. the rescan flags the locator change and asks about the ambiguous button;
+   4. G3 repairs 2 locators;
+   5. the affected test passes on rerun.
+   Results and what the live check changed: [phase2-step5-maintenance.md §10](phase2-step5-maintenance.md#10-tests).
+3. **Changed in Step 5, worth knowing:**
+   - assertions that aren't in the approved case are now **errors** (were warnings in Step 3);
+   - test docstrings are written by plain code;
+   - after an applied rescan, the plan and code work with the **current inspection** (the rescan with the plan's element numbers): `_plan_inspection()` in `backend/main.py`.
+4. For Step 6, a repair is a normal `page_object` version (source `repair`), so the diff and restore UI covers it ([§12](phase2-step5-maintenance.md#12-what-step-6-can-use)).
+5. **Open:** the Docker images weren't rebuilt and tried after Steps 4 and 5. The runner image needs `pytest-playwright`, and there is a new `practice` service (`docker compose config` passes). Do this before the submission (Step 8) at the latest.
 
 How we work on each step: write the plan → get approval → build → document it in `docs/phase2-stepN-*.md` → run the tests and a live check → update this checklist.
 
@@ -39,7 +41,7 @@ How we work on each step: write the plan → get approval → build → document
 - [ ] *Brief check:* missing token counts are labelled. Ollama leaves out `prompt_eval_count` when it reuses a cached prompt, so `prompt_tokens` can be `None`, and the UI then prints "Prompt tokens: null" (`app.js`, `plan.js`, `code.js`). Show "not reported by Ollama" instead, and never show an unlabelled estimate. The brief asks to "clearly label any estimates" (small fix, any step; Step 6 at the latest)
 - [ ] *Brief check:* **workflows across pages.** A plan is tied to one inspection, which is one page: the page object's `URL` must equal that page, and element checks may only use that page's elements. After an action that opens another page (e.g. login → dashboard), only `url_contains`, `title_contains`, `page_text` and `alert_text` can check the new page. Decide whether that is enough for the evaluation site, or whether a plan needs several inspections or page objects (decide before Step 4)
 - [x] Assistant asks for clarification when the evidence is insufficient — **done** (Step 2: questions in the plan, answered or dismissed before approval)
-- [ ] Explicit approval before running tests (G2) and before applying maintenance changes (G3). *G1 and G2 are done; G3 is Step 5.*
+- [x] Explicit approval before running tests (G2) and before applying maintenance changes (G3) — **done** (G1 Step 2, G2 Step 4, G3 Step 5)
 - [x] Runner limited to the approved target URL, with controlled filesystem access and no free host commands — **done** (Step 4: page loads only to the target host, fresh temporary folder, minimal environment, `python -I`, timeout, code checks; local runs have no container wall, see Step 4 §11)
 - [x] Model response time shown separately from browser/test time — **done** (Step 4: run summary shows test time; each model call shows its own time). *Averages are Step 6.*
 - [x] Test intent can't be weakened silently — **done** (Step 3 intent check on code; Step 4 intent changes on plan approval need confirmation)
@@ -88,12 +90,12 @@ Since Phase 1:
 
 **Assisted maintenance (4)** — Step 5
 
-- [ ] Rescan on request and compare with the stored inspection
-- [ ] Flag changed, missing and new elements
-- [ ] Propose locator repairs with evidence
-- [ ] Ask for clarification on ambiguous matches
-- [ ] Apply approved repairs (G3) without changing test intent, then rerun the affected test
-- [ ] *Brief check:* link the rescan to the plan and code. Element ids are renumbered on every scan, and `code_check` checks locators against the plan's own `inspection_id`, so a repaired locator from the new scan would fail as "not observed". Decide how a repaired plan or page object points at the new inspection and how old element ids map to new ones, without changing the approved cases
+- [x] Rescan on request and compare with the stored inspection — **done** (Maintain tab → Rescan page; plain-code scoring, no model)
+- [x] Flag changed, missing and new elements — **done** (unchanged / locator changed / ambiguous / missing / new, with before-and-after screenshots)
+- [x] Propose locator repairs with evidence — **done** (score, what matched and what changed, for every candidate)
+- [x] Ask for clarification on ambiguous matches — **done** ("Which element is … now?", candidates or "none of these"; G3 waits for the answer)
+- [x] Apply approved repairs (G3) without changing test intent, then rerun the affected test — **done** (only locator lines change, in a `repair` page object version; plan and tests untouched; the Run tab opens with the affected tests ticked, G2)
+- [x] *Brief check:* link the rescan to the plan and code — **done**: an applied rescan stores `id_map` (rescan element → plan element number); checks, generation and validation use the renumbered rescan. Original wording: Element ids are renumbered on every scan, and `code_check` checks locators against the plan's own `inspection_id`, so a repaired locator from the new scan would fail as "not observed". Decide how a repaired plan or page object points at the new inspection and how old element ids map to new ones, without changing the approved cases
 
 **Versioning and visibility (2)** — Steps 1 and 6
 
@@ -131,9 +133,9 @@ Since Phase 1:
 | 2 | Collaborative test design, gate G1 | **Done** | [phase2-step2-test-design.md](phase2-step2-test-design.md) |
 | 3 | POM code generation and review | **Done** | [phase2-step3-code-generation.md](phase2-step3-code-generation.md) |
 | 4 | Execution and review (G2), runner isolation | **Done** | [phase2-step4-execution.md](phase2-step4-execution.md) |
-| 5 | Maintenance: rescan, compare, repairs (G3) | **Next** | — |
-| 6 | Versioning UI (history, diff, restore) and timing averages | To do | — |
-| 7 | Rehearse with a two-version practice site | To do | — |
+| 5 | Maintenance: rescan, compare, repairs (G3), practice site | **Done** | [phase2-step5-maintenance.md](phase2-step5-maintenance.md) |
+| 6 | Versioning UI (history, diff, restore) and timing averages | **Next** | — |
+| 7 | Rehearse the demo on the practice site (site built in Step 5) | To do | — |
 | 8 | Docs, exports and submission | To do | — |
 
 ### Step 3 — POM code generation and review (done)
@@ -144,23 +146,20 @@ Built as planned: page object from the inspection in plain code; the model write
 
 Built as planned, headless (decision), with a video per test (added on request). The feedback revision works on the plan case, then the code is regenerated. The "Recent inspections" list was added. See [phase2-step4-execution.md](phase2-step4-execution.md).
 
-### Step 5 — Maintenance (G3) (next)
+### Step 5 — Maintenance (G3) (done)
 
-- **Rescan** makes a new inspection; plain-code matching (id, name, label, text, role, placeholder, tag, position) sorts elements into unchanged, locator changed, missing and new.
-- For each broken locator: propose the best candidate with evidence. If the top two score about the same, mark it **ambiguous** and ask the tester.
-- **Approve repair** changes only that locator in the page object (new `repair` version), then reruns the affected tests. Old and new annotated screenshots side by side.
-- The code checks must verify locators against the **new** inspection after a rescan (today they use the plan's inspection). The intent changes for a repair must be empty.
-- Rerun only the affected tests with `POST /api/plans/{id}/runs` and `tests` (built in Step 4).
-- *Brief check:* the code checks verify locators against the plan's inspection. A repair has to make them check against the rescan, and map old element ids to new ones, or every repaired locator fails as "not observed".
+Built as planned: plain-code matching with evidence, ambiguity asks the tester, G3 changes only locator lines, and the affected tests rerun through G2. The practice site was built now instead of in Step 7. A used element that is missing stays in the current inspection, so only its own tests fail. The live check also made extra assertions errors and moved test docstrings into plain code. See [phase2-step5-maintenance.md](phase2-step5-maintenance.md).
 
-### Step 6 — Versioning UI and timing
+### Step 6 — Versioning UI and timing (next)
 
 - Versions panel per plan and code file: diff any two versions, **Restore** (saves the old content as a new version).
 - Session and page averages of model response time; model time and test time shown apart; a "reused" label for stored results.
+- The page object history includes `repair` versions (Step 5) with their notes: the diff shows only the changed locator lines.
+- *Brief check (rules):* label missing token counts ("not reported by Ollama") instead of "null".
 
 ### Step 7 — Rehearsal
 
-- A tiny two-version practice site: v1 (login form + one page), v2 with a renamed id, two similar buttons (the ambiguous case) and a removed element. Script and record the demo once.
+- The practice site exists (Step 5, `practice/`): v1, and v2 with a renamed label/id, a "Sign in" name moved to a header button (the ambiguous case), a removed checkbox and a new link. Script and record the demo once, including a version diff and a restore (Step 6).
 
 ### Step 8 — Docs and submission
 

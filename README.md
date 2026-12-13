@@ -2,7 +2,7 @@
 
 A human-in-the-loop assistant that helps a tester inspect a web page, design test cases, generate Playwright code, run approved tests and maintain them when the page changes. Built for the *Generative AI for Software Testing* course project.
 
-**Current status: Phase 2, step 4 of 8.** Phase 1 (architecture and guided inspection) is submitted. Phase 2 has storage (step 1), collaborative test design with approval gate G1 (step 2), Page Object Model code generation with checks and review (step 3), and execution with approval gate G2, results, feedback and reruns (step 4). Maintenance (rescan and repairs) comes next. See [Status](#status) and [`docs/checklist.md`](docs/checklist.md).
+**Current status: Phase 2, step 5 of 8.** Phase 1 (architecture and guided inspection) is submitted. Phase 2 has storage (step 1), collaborative test design with approval gate G1 (step 2), Page Object Model code generation with checks and review (step 3), execution with approval gate G2, results, feedback and reruns (step 4), and assisted maintenance with approval gate G3: rescan, compare, locator repairs, plus a practice site to demo it on (step 5). The version history UI and timing averages come next. See [Status](#status) and [`docs/checklist.md`](docs/checklist.md).
 
 ## Architecture
 
@@ -129,6 +129,25 @@ Once the code is ready, open **Run**:
 
 Details: [`docs/phase2-step4-execution.md`](docs/phase2-step4-execution.md).
 
+## Maintaining tests (Maintain screen)
+
+When the page changed, open **Maintain** and click **Rescan page**:
+
+1. The assistant inspects the page again and compares every element with the inspection the code uses. This is plain code, no model: it scores id, name, test id, label, text, placeholder, type, link, form and position.
+2. Each element the tests use is **unchanged**, **locator changed** (a repair is proposed, with the evidence: what matched and what changed), **ambiguous** (you pick the right candidate, or "none of these") or **missing**. New elements are listed too. The old and new screenshots are shown side by side, with the element boxed.
+3. **Approve repairs (G3)** changes only the repaired locator lines, in a new page object version. The plan and the tests file stay as they are, so what the tests check can't change.
+4. **Rerun the affected test** opens the Run screen with those tests ticked. Running them is still your approval (G2).
+
+**Practice site:** a login page in two versions to try this on.
+
+```bash
+uv run uvicorn practice.server:app --port 8002     # then inspect http://127.0.0.1:8002/
+```
+
+Switch between v1 and the changed v2 at http://127.0.0.1:8002/admin. v2 renames the username field, moves the "Sign in" name to a new header button (the ambiguous case), removes "Remember me" and adds a link. In Docker the `practice` service runs it: inspect `http://practice:8002/`.
+
+Details: [`docs/phase2-step5-maintenance.md`](docs/phase2-step5-maintenance.md).
+
 ## Saved data
 
 Everything the assistant saves goes to `data/` (a mounted folder in Docker):
@@ -161,7 +180,8 @@ uv run pytest      # runs tests/ with a temporary data folder; the real data/ is
 | Collaborative test design: model-suggested cases, questions, editor, validation, approval G1 | Done (Phase 2, step 2) |
 | Playwright code with POM: generated page object, model-written tests, checks, code review | Done (Phase 2, step 3) |
 | Execution: approval G2, isolated headless runs, screenshots, videos, feedback, revision, reruns | Done (Phase 2, step 4) |
-| Maintenance (rescan, repairs, G3), version UI | Phase 2, steps 5–6 |
+| Maintenance: rescan, compare, evidence-backed locator repairs, ambiguity questions, approval G3, practice site | Done (Phase 2, step 5) |
+| Version history UI (diff, restore), timing averages | Phase 2, step 6 |
 
 ## Project layout
 
@@ -169,9 +189,11 @@ uv run pytest      # runs tests/ with a temporary data folder; the real data/ is
 backend/    FastAPI app (main.py), config.py, model_client.py, storage.py (inspection files), db.py (SQLite),
             plan_design.py (test case format, prompt, validation),
             codegen.py (page object, test prompt), code_check.py (checks on the generated code),
-            run_review.py (intent changes, revision from feedback)
+            run_review.py (intent changes, revision from feedback),
+            maintenance.py (rescan comparison, locator repairs)
 frontend/   index.html, style.css, app.js (Inspect screen), plan.js (Plan screen), code.js (Code screen),
-            run.js (Run screen)
+            run.js (Run screen), maintain.js (Maintain screen)
+practice/   server.py and pages/: the two-version practice site (port 8002)
 runner/     server.py (API), inspector.py (page inspection), executor.py (isolated test runs)
 ollama/     pull-model.sh, warmup.sh
 data/       saved inspections and the model usage log

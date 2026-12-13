@@ -1,0 +1,280 @@
+{
+ "about_locators": {
+  "what_locators_are": "Each element has a 'locators' list: the candidate Playwright locators found for that element, best first. Every candidate was run against the live page, so 'match_count' is what was actually observed, not a guess. Candidates that matched nothing were dropped. An empty list means no usable locator was found.",
+  "fields": {
+   "strategy": "How the locator finds the element: test_id (data-testid), role (ARIA role + accessible name), label (form label text), placeholder, text (visible text, only for elements with no ARIA role), css_id (id attribute), css_data_test / css_data_cy / css_data_qa (other test attributes), css_name (name attribute), css_href (link target), css_path (position in the page, last resort).",
+   "code": "The Playwright (Python) call that builds the locator, e.g. page.<code>.",
+   "match_count": "How many elements on the WHOLE page this locator matched when scanned.",
+   "unique": "true when match_count is exactly 1. Only a unique locator is safe for an action (click, fill) because it can only hit this one element. false means it also matches other elements and would be ambiguous.",
+   "stable": "true when the locator relies on meaningful page content (test id, role/name, label, id, ...) and should survive layout changes. false (only css_path) means it relies on the element's position in the page, so adding, removing or moving elements can break it or make it point at the wrong element."
+  },
+  "how_to_choose": "Prefer the first locator with unique=true and stable=true. If only a stable=false locator is unique, treat it as fragile and ask the tester to confirm."
+ },
+ "url": "http://127.0.0.1:8002/",
+ "requested_url": "http://127.0.0.1:8002/",
+ "title": "Practice Shop – Sign in",
+ "scanned_at": "2026-12-13T19:40:09+00:00",
+ "http_status": 200,
+ "browser": "chromium 159.0.8154.6",
+ "scan_seconds": 0.92,
+ "element_count": 6,
+ "truncated": false,
+ "warnings": [],
+ "elements": [
+  {
+   "tag": "button",
+   "text": "Sign in",
+   "label": "",
+   "attributes": {
+    "id": "header-signin",
+    "type": "button"
+   },
+   "visible": true,
+   "enabled": true,
+   "form": null,
+   "box": {
+    "x": 1177,
+    "y": 13,
+    "w": 79,
+    "h": 30
+   },
+   "id": 1,
+   "locators": [
+    {
+     "strategy": "role",
+     "code": "get_by_role(\"button\", name=\"Sign in\", exact=True)",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "css_id",
+     "code": "locator(\"[id=\\\"header-signin\\\"]\")",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    }
+   ]
+  },
+  {
+   "tag": "input",
+   "text": "",
+   "label": "User name",
+   "attributes": {
+    "id": "login-user",
+    "name": "username",
+    "type": "text",
+    "placeholder": "Your username"
+   },
+   "visible": true,
+   "enabled": true,
+   "form": "login-form",
+   "box": {
+    "x": 470,
+    "y": 194,
+    "w": 340,
+    "h": 36
+   },
+   "id": 2,
+   "locators": [
+    {
+     "strategy": "role",
+     "code": "get_by_role(\"textbox\", name=\"User name\", exact=True)",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "label",
+     "code": "get_by_label(\"User name\", exact=True)",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "placeholder",
+     "code": "get_by_placeholder(\"Your username\", exact=True)",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "css_id",
+     "code": "locator(\"[id=\\\"login-user\\\"]\")",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "css_name",
+     "code": "locator(\"input[name=\\\"username\\\"]\")",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    }
+   ]
+  },
+  {
+   "tag": "input",
+   "text": "",
+   "label": "Password",
+   "attributes": {
+    "id": "password",
+    "name": "password",
+    "type": "password",
+    "placeholder": "Your password"
+   },
+   "visible": true,
+   "enabled": true,
+   "form": "login-form",
+   "box": {
+    "x": 470,
+    "y": 263,
+    "w": 340,
+    "h": 36
+   },
+   "id": 3,
+   "locators": [
+    {
+     "strategy": "role",
+     "code": "get_by_role(\"textbox\", name=\"Password\", exact=True)",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "label",
+     "code": "get_by_label(\"Password\", exact=True)",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "placeholder",
+     "code": "get_by_placeholder(\"Your password\", exact=True)",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "css_id",
+     "code": "locator(\"[id=\\\"password\\\"]\")",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "css_name",
+     "code": "locator(\"input[name=\\\"password\\\"]\")",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    }
+   ]
+  },
+  {
+   "tag": "button",
+   "text": "Continue",
+   "label": "",
+   "attributes": {
+    "id": "continue-btn",
+    "type": "submit"
+   },
+   "visible": true,
+   "enabled": true,
+   "form": "login-form",
+   "box": {
+    "x": 470,
+    "y": 317,
+    "w": 340,
+    "h": 38
+   },
+   "id": 4,
+   "locators": [
+    {
+     "strategy": "role",
+     "code": "get_by_role(\"button\", name=\"Continue\", exact=True)",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "css_id",
+     "code": "locator(\"[id=\\\"continue-btn\\\"]\")",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    }
+   ]
+  },
+  {
+   "tag": "a",
+   "text": "Forgot password?",
+   "label": "",
+   "attributes": {
+    "href": "/forgot"
+   },
+   "visible": true,
+   "enabled": true,
+   "form": null,
+   "box": {
+    "x": 470,
+    "y": 369,
+    "w": 112,
+    "h": 16
+   },
+   "id": 5,
+   "locators": [
+    {
+     "strategy": "role",
+     "code": "get_by_role(\"link\", name=\"Forgot password?\", exact=True)",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "css_href",
+     "code": "locator(\"a[href=\\\"/forgot\\\"]\")",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    }
+   ]
+  },
+  {
+   "tag": "a",
+   "text": "Create an account",
+   "label": "",
+   "attributes": {
+    "href": "/register"
+   },
+   "visible": true,
+   "enabled": true,
+   "form": null,
+   "box": {
+    "x": 695,
+    "y": 369,
+    "w": 115,
+    "h": 16
+   },
+   "id": 6,
+   "locators": [
+    {
+     "strategy": "role",
+     "code": "get_by_role(\"link\", name=\"Create an account\", exact=True)",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    },
+    {
+     "strategy": "css_href",
+     "code": "locator(\"a[href=\\\"/register\\\"]\")",
+     "match_count": 1,
+     "unique": true,
+     "stable": true
+    }
+   ]
+  }
+ ],
+ "has_screenshot": false
+}

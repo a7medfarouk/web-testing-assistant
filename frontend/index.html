@@ -15,7 +15,7 @@
         <button type="button" class="stage" data-stage="plan" disabled title="Inspect a page first">Plan</button>
         <button type="button" class="stage" data-stage="code" disabled title="Approve a test plan first">Code</button>
         <button type="button" class="stage" data-stage="run" disabled title="Generate code that passes the checks first">Run</button>
-        <button type="button" class="stage" disabled title="Coming next">Maintain</button>
+        <button type="button" class="stage" data-stage="maintain" disabled title="Generate the code first">Maintain</button>
       </nav>
     </div>
   </header>
@@ -291,9 +291,68 @@
     </section>
   </main>
 
+  <main id="stage-maintain" hidden>
+    <aside>
+      <section class="card">
+        <h2><span class="num">1</span>Rescan the page</h2>
+        <p id="maintain-what" class="helper"></p>
+        <button id="rescan-btn" type="button" class="primary">Rescan page</button>
+        <p id="rescan-status" role="status"></p>
+      </section>
+
+      <section id="repair-card" class="card" hidden>
+        <h2><span class="num">2</span>Approve repairs (G3)</h2>
+        <ul id="repair-plan" class="repair-plan"></ul>
+        <button id="repair-btn" type="button" class="primary" disabled>Approve repairs (G3)</button>
+        <p id="repair-hint" class="helper"></p>
+        <p id="repair-status" role="status"></p>
+        <button id="rerun-btn" type="button" class="secondary" hidden>Rerun the affected tests (Run tab)</button>
+      </section>
+
+      <section class="card">
+        <h2><span class="num">3</span>Rescan history</h2>
+        <ul id="rescan-history" class="run-history"></ul>
+        <p id="rescan-history-empty" class="helper">No rescans yet.</p>
+      </section>
+    </aside>
+
+    <section class="content">
+      <div id="maintain-empty" class="card empty">
+        <h2>No rescan yet</h2>
+        <p class="muted">When the page has changed, click <b>Rescan page</b>. The assistant inspects it again, compares every element with the inspection the code uses, and proposes locator repairs with the evidence. It asks you when a match is ambiguous. Nothing changes until you approve.</p>
+      </div>
+
+      <div id="maintain-body" hidden>
+        <section id="maintain-summary" class="card"></section>
+        <section class="card compare-card">
+          <div class="preview-head"><h2>Before and after</h2><span id="compare-caption" class="muted"></span></div>
+          <div class="compare-shots">
+            <figure>
+              <figcaption id="old-shot-caption">Before</figcaption>
+              <div class="shot-wrap small"><div class="shot">
+                <img id="old-shot" alt="Screenshot of the page the code was built for">
+                <div id="old-shot-boxes" class="shot-boxes"></div>
+              </div></div>
+            </figure>
+            <figure>
+              <figcaption id="new-shot-caption">Now</figcaption>
+              <div class="shot-wrap small"><div class="shot">
+                <img id="new-shot" alt="Screenshot of the rescanned page">
+                <div id="new-shot-boxes" class="shot-boxes"></div>
+              </div></div>
+            </figure>
+          </div>
+        </section>
+        <div id="maintain-used"></div>
+        <section id="maintain-other" class="card"></section>
+      </div>
+    </section>
+  </main>
+
   <script src="app.js"></script>
   <script src="plan.js"></script>
   <script src="code.js"></script>
   <script src="run.js"></script>
+  <script src="maintain.js"></script>
 </body>
 </html>

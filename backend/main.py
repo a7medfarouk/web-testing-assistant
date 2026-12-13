@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend import codegen, db, plan_design, progress, run_review
+from backend import codegen, db, maintenance, plan_design, progress, run_review
 from backend.code_check import check_code
 from backend.config import FRONTEND_DIR, OLLAMA_MODEL, RUNNER_URL
 from backend.model_client import ModelError, ask_model
@@ -75,13 +75,12 @@ class ReviseRequest(BaseModel):
 RUN_TIMEOUT_S = 120
 
 
-@app.post("/api/inspect")
-def inspect(req: InspectRequest):
-    """Ask the runner to inspect the page, save the result and return it."""
+def _inspect_url(url):
+    """Ask the runner to inspect a page. Returns the runner's result (not saved yet)."""
     try:
         response = httpx.post(
             f"{RUNNER_URL}/inspect",
-            json={"url": req.url},
+            json={"url": url},
             timeout=120,
         )
     except httpx.ConnectError:
@@ -93,7 +92,13 @@ def inspect(req: InspectRequest):
         detail = response.json().get("detail", "Runner error")
         raise HTTPException(status_code=response.status_code, detail=detail)
 
-    result = response.json()
+    return response.json()
+
+
+@app.post("/api/inspect")
+def inspect(req: InspectRequest):
+    """Ask the runner to inspect the page, save the result and return it."""
+    result = _inspect_url(req.url)
     return {"inspection_id": save_inspection(result), **result}
 
 
@@ -108,15 +113,32 @@ def inspections():
         plan = plans.get(item["inspection_id"])
         item["plan"] = plan and {"id": plan["id"], "status": plan["status"], "goal": plan["goal"],
                                  "approved_version": plan["approved_version"]}
+        rescan = db.rescan_of_inspection(item["inspection_id"])
+        if rescan:
+            owner = db.get_plan(rescan["plan_id"])
+            item["rescan_of"] = owner and {"plan_id": owner["id"], "inspection_id": owner["inspection_id"],
+                                           "rescan_id": rescan["id"], "status": rescan["status"]}
     return found
 
 
 @app.get("/api/inspections/{inspection_id}")
-def get_inspection(inspection_id: str):
-    """One saved inspection, as /api/inspect returned it, to reopen it in the UI."""
+def get_inspection(inspection_id: str, current: bool = False):
+    """One saved inspection, as /api/inspect returned it, to reopen it in the UI.
+
+    current=true: if the inspection's newest plan was repaired from a rescan, return the
+    rescan instead, with the plan's element numbers (what the plan and code use now).
+    screenshot_id then names the rescan's screenshot.
+    """
     inspection = load_inspection(inspection_id)
     if inspection is None:
         raise HTTPException(status_code=404, detail="Inspection not found.")
+    plans = db.list_plans(inspection_id) if current else []
+    if plans:
+        effective, source_id = _plan_inspection(plans[0])
+        if effective is not None and source_id != inspection_id:
+            rescan = db.latest_applied_rescan(plans[0]["id"])
+            return {**effective, "inspection_id": inspection_id, "screenshot_id": source_id,
+                    "rescan_id": rescan["id"]}
     return {"inspection_id": inspection_id, **inspection}
 
 
@@ -201,11 +223,27 @@ def list_plans(inspection_id: str | None = None):
     return db.list_plans(inspection_id)
 
 
+def _plan_inspection(plan):
+    """(inspection, its id) the plan and its code work with now.
+
+    That's the plan's own inspection until a rescan is applied (gate G3). After that it is
+    the newest applied rescan, renumbered to the plan's element numbers.
+    """
+    rescan = db.latest_applied_rescan(plan["id"])
+    if rescan is None:
+        return load_inspection(plan["inspection_id"]), plan["inspection_id"]
+    new = load_inspection(rescan["new_inspection_id"])
+    if new is None:
+        return None, rescan["new_inspection_id"]
+    kept = (rescan["repairs"] or {}).get("kept", [])
+    return maintenance.renumber(new, rescan["id_map"], kept), rescan["new_inspection_id"]
+
+
 def _plan_problems(plan, version):
     """Validation of a stored plan version against the plan's saved inspection."""
     if version is None:
         return None
-    inspection = load_inspection(plan["inspection_id"])
+    inspection, _ = _plan_inspection(plan)
     if inspection is None:
         problems = [{"level": "error", "case": None, "where": None,
                      "message": "The plan's inspection file is missing."}]
@@ -257,7 +295,7 @@ def _code_state(plan):
     state = {"plan_version": plan_version, "stale": stale,
              "page_object_version": page_object and page_object["version"],
              "tests_version": tests and tests["version"]}
-    inspection = load_inspection(plan["inspection_id"])
+    inspection, _ = _plan_inspection(plan)
     cases = _approved_cases(plan, plan_version) if plan_version else None
     if inspection is None or cases is None or page_object is None or tests is None:
         missing = ("The plan's inspection file is missing." if inspection is None
@@ -268,6 +306,17 @@ def _code_state(plan):
         return {**state, "problems": problems, "summary": {"errors": 1, "warnings": 0},
                 "locators": [], "tests_by_case": {}, "ready": False}
     checked = check_code(page_object["content"], tests["content"], cases, inspection)
+    missing = {e["id"]: e for e in inspection["elements"] if e.get("missing")}
+    for loc in checked["locators"]:
+        element = missing.get(loc.get("element_id"))
+        if element is not None:
+            users = ", ".join(maintenance.used_elements(cases).get(element["id"], [])) or "no case"
+            checked["problems"].append({
+                "level": "warning", "file": "page_object", "line": loc.get("line"), "case": None,
+                "message": f"Element #{element['id']} ({plan_design.describe_element(element).partition(' · ')[2]}) "
+                           f"wasn't found in the last rescan, so {users} will likely fail. "
+                           "If the page changed on purpose, revise the case."})
+            checked["summary"]["warnings"] += 1
     return {**state, **checked, "ready": checked["ready"] and not stale}
 
 
@@ -322,7 +371,7 @@ def generate_plan(plan_id: int, req: GenerateRequest, x_call_id: str | None = He
 
 def _generate_plan(plan_id, req):
     plan = _plan_or_404(plan_id)
-    inspection = load_inspection(plan["inspection_id"])
+    inspection, _ = _plan_inspection(plan)
     if inspection is None:
         raise HTTPException(status_code=404, detail="Inspection not found.")
 
@@ -395,7 +444,7 @@ def _generate_code(plan_id):
     plan = _plan_or_404(plan_id)
     if plan["status"] != "approved" or plan["approved_version"] is None:
         raise HTTPException(status_code=409, detail="Approve the test plan before generating code.")
-    inspection = load_inspection(plan["inspection_id"])
+    inspection, inspection_id = _plan_inspection(plan)
     if inspection is None:
         raise HTTPException(status_code=404, detail="Inspection not found.")
     version = plan["approved_version"]
@@ -404,8 +453,7 @@ def _generate_code(plan_id):
         raise HTTPException(status_code=409, detail="The approved plan version can't be read.")
 
     try:
-        page_object, meta = codegen.build_page_object(cases, inspection, plan["inspection_id"],
-                                                      plan_id, version)
+        page_object, meta = codegen.build_page_object(cases, inspection, inspection_id, plan_id, version)
     except ValueError as err:
         raise HTTPException(status_code=409, detail=str(err))
     header = codegen.tests_header(cases, plan_id, version, meta, OLLAMA_MODEL)
@@ -535,7 +583,7 @@ def run_plan(plan_id: int, req: RunRequest):
         if unknown or not req.tests:
             raise HTTPException(status_code=400, detail=(
                 f"Unknown tests: {', '.join(unknown)}." if unknown else "Select at least one test."))
-    inspection = load_inspection(plan["inspection_id"])
+    inspection, _ = _plan_inspection(plan)
     if inspection is None:
         raise HTTPException(status_code=404, detail="Inspection not found.")
     cls = next(n.name for n in ast.parse(page_object).body if isinstance(n, ast.ClassDef))
@@ -630,7 +678,7 @@ def _revise_from_feedback(run_id, test_name, req):
     plan = _plan_or_404(run["plan_id"])
     latest = db.latest_version(plan["id"], "plan")
     content, _ = plan_design.parse_plan_content(latest["content"]) if latest else (None, None)
-    inspection = load_inspection(plan["inspection_id"])
+    inspection, _ = _plan_inspection(plan)
     if content is None or inspection is None:
         raise HTTPException(status_code=409, detail="The plan or its inspection can't be read.")
 
@@ -651,6 +699,159 @@ def _revise_from_feedback(run_id, test_name, req):
     db.review_result(run_id, test_name, "revised", feedback)
     log_model_call({**log, "version": saved["version"], **usage})
     return {**_version_with_problems(db.get_plan(plan["id"]), saved), "reasons": reasons, "usage": usage}
+
+
+# ---------- Step 5: rescan, compare, repair (gate G3) ----------
+
+class RepairRequest(BaseModel):
+    # {old element id: chosen candidate's element id, or None for "none of these"}
+    choices: dict[int, int | None] = {}
+
+
+def _rescan_or_404(rescan_id):
+    rescan = db.get_rescan(rescan_id)
+    if rescan is None:
+        raise HTTPException(status_code=404, detail="Rescan not found.")
+    return rescan
+
+
+def _rescan_view(rescan):
+    """A rescan with what the UI needs to show it side by side."""
+    view = dict(rescan)
+    for key, inspection_id in (("base", rescan["base_inspection_id"]), ("new", rescan["new_inspection_id"])):
+        found = load_inspection(inspection_id)
+        view[key] = found and {"inspection_id": inspection_id, "url": found["url"], "title": found.get("title"),
+                               "scanned_at": found.get("scanned_at"), "has_screenshot": found.get("has_screenshot"),
+                               "element_count": len(found["elements"])}
+    return view
+
+
+@app.post("/api/plans/{plan_id}/rescan")
+def rescan(plan_id: int):
+    """Step 5: inspect the plan's page again and compare it with the inspection the code uses.
+
+    Plain code, no model: each element gets a status (unchanged, changed, ambiguous,
+    missing) with evidence, and the rescan's other elements are listed as new. Nothing
+    changes until the tester approves the repairs (gate G3).
+    """
+    plan = _plan_or_404(plan_id)
+    code = _code_state(plan)
+    if code is None or code["page_object_version"] is None:
+        raise HTTPException(status_code=409, detail="Generate the code first: a rescan repairs its locators.")
+    base, base_id = _plan_inspection(plan)
+    if base is None:
+        raise HTTPException(status_code=404, detail="Inspection not found.")
+    cases = _approved_cases(plan, code["plan_version"]) if code["plan_version"] else None
+    result = _inspect_url(base["url"])
+    new_id = save_inspection(result)
+
+    current = {l["element_id"]: l["code"] for l in code["locators"] if l.get("element_id") is not None}
+    props = {l["element_id"]: l["property"] for l in code["locators"] if l.get("element_id") is not None}
+    used = maintenance.used_elements(cases) if cases else {}
+    comparison = maintenance.compare(base, result, used, current)
+    for item in comparison["items"]:
+        item["property"] = props.get(item["element_id"])
+    mapping = {i["element_id"]: i["match_id"] for i in comparison["items"] if i["match_id"] is not None}
+    comparison["warnings"] = maintenance.text_warnings(cases, mapping, base, result) if cases else []
+    comparison["page_object_version"] = code["page_object_version"]
+    comparison["plan_version"] = code["plan_version"]
+    return _rescan_view(db.create_rescan(plan_id, base_id, new_id, comparison))
+
+
+@app.get("/api/plans/{plan_id}/rescans")
+def rescans(plan_id: int):
+    """The plan's rescans, newest first (without their comparisons)."""
+    _plan_or_404(plan_id)
+    return db.list_rescans(plan_id)
+
+
+@app.get("/api/rescans/{rescan_id}")
+def get_rescan(rescan_id: int):
+    return _rescan_view(_rescan_or_404(rescan_id))
+
+
+@app.post("/api/rescans/{rescan_id}/apply")
+def apply_repairs(rescan_id: int, req: RepairRequest):
+    """Gate G3: apply the approved repairs.
+
+    Only the locator lines of repaired elements change, in a new page object version
+    (source 'repair'). The plan and the tests file stay as they are, so what the tests do
+    and check can't change. From now on the plan and code are checked against the rescan.
+    The affected tests are returned; running them is still gate G2.
+    """
+    rescan = _rescan_or_404(rescan_id)
+    if rescan["status"] != "open":
+        raise HTTPException(status_code=409, detail=f"This rescan is {rescan['status']}: rescan the page again.")
+    plan = _plan_or_404(rescan["plan_id"])
+    comparison = rescan["comparison"]
+    code = _code_state(plan)
+    if code is None or code["page_object_version"] != comparison["page_object_version"]:
+        raise HTTPException(status_code=409, detail="The code changed since this rescan: rescan the page again.")
+    if code["stale"]:
+        raise HTTPException(status_code=409, detail=(
+            "The code doesn't belong to the approved plan: generate the code again, then rescan."))
+    base, base_id = _plan_inspection(plan)
+    new = load_inspection(rescan["new_inspection_id"])
+    if base is None or new is None or base_id != rescan["base_inspection_id"]:
+        raise HTTPException(status_code=409, detail="The inspection changed since this rescan: rescan again.")
+
+    unanswered = [i["element_id"] for i in comparison["items"]
+                  if i["status"] == "ambiguous" and i["used_by"] and i["element_id"] not in req.choices]
+    if unanswered:
+        raise HTTPException(status_code=400, detail=(
+            "Answer for " + ", ".join(f"element #{e}" for e in unanswered)
+            + ": pick the right candidate, or 'none of these'."))
+    try:
+        mapping = maintenance.resolve(comparison, req.choices)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+    ids = maintenance.id_map(base, new, mapping)
+    renumbered = {e["id"]: e for e in maintenance.renumber(new, ids)["elements"]}
+
+    page_object = db.get_version(plan["id"], "page_object", code["page_object_version"])
+    props = {i["element_id"]: i["property"] for i in comparison["items"] if i.get("property")}
+    current = {i["element_id"]: i["old_locator"] for i in comparison["items"]}
+    repairs = {}
+    for eid, new_id in mapping.items():
+        if eid not in props:
+            continue  # the code doesn't use this element
+        element = renumbered[eid]
+        still = any(l["code"] == current[eid] and l.get("unique") for l in element.get("locators", []))
+        if not still:
+            repairs[eid] = element
+    try:
+        source, changes = maintenance.repair_page_object(page_object["content"], props, repairs)
+    except ValueError as err:
+        raise HTTPException(status_code=409, detail=str(err))
+    version = None
+    if changes:
+        saved = db.save_version(
+            plan["id"], "page_object", source, source="repair", plan_version=code["plan_version"],
+            note=f"Repair from rescan #{rescan_id}: " + ", ".join(f"{c['prop']} (#{c['element_id']})" for c in changes))
+        version = saved["version"]
+
+    cases = _approved_cases(plan, code["plan_version"])
+    unresolved = [{"element_id": i["element_id"], "used_by": i["used_by"],
+                   "name": i["element"]["name"], "status": i["status"]}
+                  for i in comparison["items"] if i["used_by"] and i["element_id"] not in mapping]
+    base_by_id = {e["id"]: e for e in base["elements"]}
+    kept = [base_by_id[u["element_id"]] for u in unresolved]
+    warnings = maintenance.text_warnings(cases, mapping, base, new)
+    applied = db.apply_rescan(rescan_id, req.choices, ids,
+                              {"changes": changes, "unresolved": unresolved, "warnings": warnings,
+                               "kept": kept}, version)
+
+    plan = db.get_plan(plan["id"])
+    state = _code_state(plan)
+    repaired_cases = {c for eid in repairs for c in comparison_used(comparison, eid)}
+    affected = [state["tests_by_case"][c] for c in sorted(repaired_cases) if c in state["tests_by_case"]]
+    return {"rescan": _rescan_view(applied), "code": state, "changes": changes, "unresolved": unresolved,
+            "warnings": warnings, "affected_tests": affected}
+
+
+def comparison_used(comparison, element_id):
+    item = next((i for i in comparison["items"] if i["element_id"] == element_id), None)
+    return item["used_by"] if item else []
 
 
 # Must come after the API routes, so it only serves files for other paths.
