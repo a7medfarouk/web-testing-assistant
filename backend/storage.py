@@ -90,9 +90,14 @@ def screenshot_path(inspection_id):
     return _file(inspection_id, "png")
 
 
+# One id per backend start, so the usage log can be averaged per session (Step 6).
+SESSION_ID = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+
+
 def log_model_call(record):
     """Append one model call (tokens, timing, ...) to the usage log."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    record = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), **record}
+    record = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "session": SESSION_ID,
+              **record}
     with MODEL_LOG.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")

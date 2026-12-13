@@ -202,6 +202,26 @@ async function loadCode() {
   renderCode();
   editor.show(codeUI.active);
   updateRunStage(body, body.code); // in run.js
+  refreshHistory("code", codeUI.planId); // in history.js
+}
+
+function toggleCodeHistory() {
+  const node = $("code-history");
+  if (!codeUI.planId) return;
+  if (!node.hidden) {
+    closeHistory("code");
+    return;
+  }
+  openHistory("code", node, {
+    planId: codeUI.planId, kinds: ["page_object", "tests"], kind: codeUI.active,
+    isDirty: anyDirty,
+    onRestored: async (kind) => {
+      codeUI.text = { page_object: "", tests: "" }; // the confirm said unsaved edits are lost
+      await loadCode();
+      showCodeFile(kind);
+    },
+  });
+  node.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 // ---------- actions ----------
@@ -217,17 +237,19 @@ function setCodeBusy(busy) {
   renderCode();
 }
 
-async function generateCode() {
+// fresh: "Ask again", skip the cache of identical model requests (Step 6).
+async function generateCode(fresh = false) {
   if (anyDirty() && !confirm("You have unsaved code edits. Generate new code anyway? Your edits will be lost.")) return;
   setCodeBusy(true);
   setWorking($("code-status"), true);
   try {
-    const result = await withModelProgress((callId) => api(`/api/plans/${codeUI.planId}/code`, {
+    const result = await withModelProgress((callId) => api(`/api/plans/${codeUI.planId}/code${fresh ? "?fresh=true" : ""}`, {
       method: "POST",
       headers: { "X-Call-Id": callId },
     }), (text) => setCodeStatus(text));
     setWorking($("code-status"), false);
     codeUI.calls = result.calls;
+    codeUI.callsVersion = result.tests.version;
     codeUI.text = { page_object: "", tests: "" }; // not dirty any more
     codeUI.files = { page_object: null, tests: null };
     await loadCode();
@@ -414,18 +436,43 @@ function renderLocators() {
   }));
 }
 
+// The model calls behind the newest tests: made here (fresh or reused, "Ask again" for a
+// reused one), or after a reload, the stored result from the usage log (Step 6).
 function renderCodeUsage() {
   const node = $("code-usage");
-  const calls = codeUI.calls;
+  const tests = codeUI.files.tests;
+  let calls = null;
+  let how = "fresh";
+  if (codeUI.calls?.length && codeUI.callsVersion === tests?.version) {
+    calls = codeUI.calls;
+  } else if (tests && tests.source === "model") {
+    const code = storedCalls((c) => c.plan_id === codeUI.planId &&
+      (c.purpose === "code_generate" || c.purpose === "code_fix"));
+    calls = code.filter((c) => c.tests_version === tests.version);
+    if (!calls.length && code.length && code.every((c) => c.tests_version == null)) {
+      // logged before Step 6 (no tests_version): the newest generation and its fix attempt
+      const start = code.map((c) => c.purpose).lastIndexOf("code_generate");
+      calls = start >= 0 && code[start].plan_version === tests.plan_version ? code.slice(start) : [];
+    }
+    how = "stored";
+  }
   node.hidden = !calls?.length;
   if (!calls?.length) return;
-  node.replaceChildren(...calls.map((c) => el("div", "",
-    (c.purpose === "code_fix" ? "Fix attempt: " : "Model call: ") +
-    (c.error ? `failed (${c.error})` :
-      `${c.model} · Prompt tokens: ${c.prompt_tokens} · Output tokens: ${c.output_tokens}` +
-      ` · Response time: ${c.response_time_s}s` + (c.attempts > 1 ? ` · ${c.attempts} attempts` : "") +
-      ` · ${c.errors_after} error${c.errors_after === 1 ? "" : "s"} after`))));
+  const reused = how === "fresh" && calls.some((c) => c.reused);
+  node.replaceChildren(...calls.map((c, i) => {
+    const row = el("div", "");
+    row.append(el("span", "", c.purpose === "code_fix" ? "Fix attempt: " : "Model call: "));
+    if (c.error) {
+      row.append(el("span", "", `failed (${c.error})`));
+      return row;
+    }
+    const last = i === calls.length - 1;
+    row.append(...usageNodes(c, { how, askAgain: reused && last ? () => generateCode(true) : null }),
+      el("span", "", ` · ${c.errors_after} error${c.errors_after === 1 ? "" : "s"} after`));
+    return row;
+  }));
 }
+usageState.listeners.push(() => { if (codeUI.planId && !codeUI.busy) renderCodeUsage(); });
 
 function showCodeFile(file, line) {
   codeUI.active = file;
@@ -481,7 +528,8 @@ function setCodeHover(id) {
 
 // ---------- events ----------
 
-$("generate-code").addEventListener("click", generateCode);
+$("generate-code").addEventListener("click", () => generateCode(false));
+$("code-history-btn").addEventListener("click", toggleCodeHistory);
 $("save-code").addEventListener("click", saveCode);
 for (const file of Object.keys(CODE_FILES)) {
   $("tab-" + file).addEventListener("click", () => showCodeFile(file));

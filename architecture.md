@@ -72,6 +72,12 @@ The backend never touches the target page. It only talks to the runner, the mode
 26. **G3** (`POST /api/rescans/{id}/apply`) changes only the repaired locator lines, in a new `page_object` version (source `repair`). The plan and the tests file stay as they are. The rescan stores `id_map` (rescan element → plan element number). From then on, the code checks, code generation and plan validation use the rescan renumbered to the plan's numbers. A used element that is missing stays, marked, so only its own tests fail.
 27. The Run screen opens with the affected tests ticked, and their rerun is approved with G2 (18–20). Details: `docs/phase2-step5-maintenance.md`.
 
+**Versions and usage (Phase 2, Step 6):**
+
+28. The History panel (Plan and Code screens) lists every version, shows the diff of any two, and restores an old one as a new version. A restored plan needs G1 again; restored code is checked before it can run (G2).
+29. Every model call goes through a cache (`model_cache`). An identical request (same model build, prompt, schema and options) is answered from it without calling the model, and is labelled "reused". "Ask again" skips the cache and replaces the stored answer. Every answer is still validated.
+30. `GET /api/usage` reads `data/model_calls.jsonl` and gives the average model response time for the page and for the session, counting fresh calls only. Browser time (scans, runs, tests) is reported apart. Details: `docs/phase2-step6-versioning.md`.
+
 ## What the inspection contains
 
 For every interactive element (links, buttons, inputs, selects, textareas, elements with ARIA roles, open shadow DOM):
@@ -118,7 +124,7 @@ Every inspection is saved, so later steps can refer to what was actually observe
 - **Test design and code generation:** test cases refer to element ids from the saved inspection. The generated page object uses their unique, stable locators exactly as observed, and every locator is checked against the inspection before anything runs.
 - **Execution:** the runner runs approved tests in its own process (headless, temporary folder, minimal environment, timeout), and page loads may only go to the inspected page's host. In Docker the runner is a separate non-root container without the data volume; run locally, it is a normal process of the user, with the same per-run limits.
 - **Maintenance:** a rescan is compared with the inspection the code uses, to find changed, ambiguous, missing and new elements and propose locator repairs with evidence, which the tester approves (G3). Element numbers change on every scan, so an applied rescan stores the mapping to the plan's numbers.
-- **Storage:** inspections stay as JSON files. Phase 2 adds SQLite (`backend/db.py`) with five tables: `plans`, `artifact_versions` (every version of the test plan, page object and tests, never overwritten), `runs`, `run_results` and `rescans` (Step 5). Restoring a version saves it again as the newest version, so history is never lost. See `docs/phase2-step1-storage.md`.
+- **Storage:** inspections stay as JSON files. Phase 2 adds SQLite (`backend/db.py`) with six tables: `plans`, `artifact_versions` (every version of the test plan, page object and tests, never overwritten), `runs`, `run_results`, `rescans` (Step 5) and `model_cache` (Step 6). Restoring a version saves it again as the newest version, so history is never lost. See `docs/phase2-step1-storage.md`.
 
 ## Resources and limits
 
@@ -131,6 +137,7 @@ Every inspection is saved, so later steps can refer to what was actually observe
 - **Runner:** the scan stops at 300 elements, text and labels are cut at 80 characters, and the runner waits up to 5 s for the page to go idle. The backend waits up to 120 s for the runner.
 - **Revision calls (Phase 2, Step 4):** about 1,180 prompt / 240 output tokens and 15 s for one case.
 - **Rescans (Phase 2, Step 5):** no model; about 1 s for the 5–6 element practice page (the inspection time). The comparison itself takes milliseconds.
+- **Reused answers (Phase 2, Step 6):** an identical request is answered from the cache in about 1 ms, with no model time. Reused calls are logged and labelled, and left out of the averages. Measured live: an "Ask the model" call took 8.75 s fresh, then 0.001 s reused.
 - **Test runs:** headless Chromium; about 2–7 s per Login Portal test (13 s for two failing tests, which wait for their 5 s check timeouts). Screenshots are about 10–13 KB and videos 20–100 KB per test.
 - **Not covered yet:** iframes are not inspected, and the model may ignore part of a very large prompt because of its context size.
 

@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend import codegen, db, maintenance, plan_design, progress, run_review
+from backend import codegen, db, maintenance, model_client, plan_design, progress, run_review, usage
 from backend.code_check import check_code
 from backend.config import FRONTEND_DIR, OLLAMA_MODEL, RUNNER_URL
 from backend.model_client import ModelError, ask_model
@@ -151,6 +151,15 @@ def screenshot(inspection_id: str):
     return FileResponse(path, media_type="image/png")
 
 
+@app.get("/api/usage")
+def model_usage(inspection_id: str | None = None):
+    """Step 6: average model response time for the page and for this session, browser time
+    apart, and every model call for the page (fresh or reused)."""
+    if inspection_id is not None and load_inspection(inspection_id) is None:
+        raise HTTPException(status_code=404, detail="Inspection not found.")
+    return usage.report(inspection_id)
+
+
 @app.get("/api/progress/{call_id}")
 def model_progress(call_id: str):
     """Live progress of the model call the browser tagged with this id (X-Call-Id header)."""
@@ -161,9 +170,10 @@ def model_progress(call_id: str):
 
 
 @app.post("/api/summarize")
-def summarize(req: SummarizeRequest, x_call_id: str | None = Header(default=None)):
+def summarize(req: SummarizeRequest, x_call_id: str | None = Header(default=None), fresh: bool = False):
     """Ask the model about the selected elements of a saved inspection."""
-    with progress.track(x_call_id):
+    # fresh=true: "Ask again", skip the cache of identical requests (Step 6)
+    with progress.track(x_call_id), model_client.fresh_calls(fresh):
         return _summarize(req)
 
 
@@ -273,6 +283,14 @@ def _changes_since_approval(plan, version):
     return run_review.intent_changes(old, new)
 
 
+def _same_cases(plan, a, b):
+    """Do plan versions a and b have exactly the same test cases?"""
+    if not a or not b:
+        return False
+    first, second = _approved_cases(plan, a), _approved_cases(plan, b)
+    return first is not None and second is not None and first.get("cases") == second.get("cases")
+
+
 def _approved_cases(plan, version):
     """The test cases of one plan version, in the stored shape."""
     found = db.get_version(plan["id"], "plan", version)
@@ -283,7 +301,9 @@ def _approved_cases(plan, version):
 def _code_state(plan):
     """The newest code, checked against the approved plan it came from.
 
-    stale: the plan changed or was approved again since the code was generated.
+    stale: the plan isn't approved, or the approved test cases differ from the ones the code
+    was generated from. A newer approved version with the same cases (e.g. one restored,
+    Step 6) doesn't make the code stale.
     ready: both files exist, the checks found no errors and the code isn't stale.
     """
     page_object = db.latest_version(plan["id"], "page_object")
@@ -291,7 +311,8 @@ def _code_state(plan):
     if page_object is None and tests is None:
         return None
     plan_version = (tests or page_object)["plan_version"]
-    stale = not (plan["status"] == "approved" and plan["approved_version"] == plan_version)
+    approved = plan["approved_version"] if plan["status"] == "approved" else None
+    stale = approved is None or (approved != plan_version and not _same_cases(plan, approved, plan_version))
     state = {"plan_version": plan_version, "stale": stale,
              "page_object_version": page_object and page_object["version"],
              "tests_version": tests and tests["version"]}
@@ -359,13 +380,14 @@ def save_version(plan_id: int, req: VersionRequest):
 
 
 @app.post("/api/plans/{plan_id}/generate")
-def generate_plan(plan_id: int, req: GenerateRequest, x_call_id: str | None = Header(default=None)):
+def generate_plan(plan_id: int, req: GenerateRequest, x_call_id: str | None = Header(default=None), fresh: bool = False):
     """Ask the model to design test cases, or to refine the tester's current plan.
 
     The result is always saved as a new plan version (source 'model') with its problems,
     even if it has errors, so the history shows exactly what the model suggested.
     """
-    with progress.track(x_call_id):
+    # fresh=true: "Ask again", skip the cache of identical requests (Step 6)
+    with progress.track(x_call_id), model_client.fresh_calls(fresh):
         return _generate_plan(plan_id, req)
 
 
@@ -429,14 +451,15 @@ def approve_plan(plan_id: int, req: ApproveRequest):
 
 
 @app.post("/api/plans/{plan_id}/code")
-def generate_code(plan_id: int, x_call_id: str | None = Header(default=None)):
+def generate_code(plan_id: int, x_call_id: str | None = Header(default=None), fresh: bool = False):
     """Step 3: generate the page object (plain code) and the tests (model) from the approved plan.
 
     Only the newest plan version, once approved, can be turned into code. If the model's
     tests fail the checks, the model gets one attempt to fix them. Both files are saved as
     new versions either way, so the history shows exactly what was generated.
     """
-    with progress.track(x_call_id):
+    # fresh=true: "Ask again", skip the cache of identical requests (Step 6)
+    with progress.track(x_call_id), model_client.fresh_calls(fresh):
         return _generate_code(plan_id)
 
 
@@ -470,9 +493,6 @@ def _generate_code(plan_id):
         if getattr(err, "usage", None):
             log_model_call({**log, "purpose": "code_generate", **err.usage, "error": str(err)})
         raise HTTPException(status_code=err.status_code, detail=str(err))
-    for call in calls:
-        log_model_call({**log, **call})
-
     fixed = len(calls) > 1
     saved_po = db.save_version(plan_id, "page_object", page_object, source="generator",
                                note=f"Generated from plan version {version}", plan_version=version)
@@ -480,6 +500,8 @@ def _generate_code(plan_id):
         plan_id, "tests", tests, source="model", plan_version=version,
         note=f"Written by the model from plan version {version}"
              + (" (after one fix attempt)" if fixed else ""))
+    for call in calls:  # tests_version: so a reopened Code tab can show the stored usage (Step 6)
+        log_model_call({**log, **call, "tests_version": saved_tests["version"]})
     return {"page_object": saved_po, "tests": saved_tests, "calls": calls,
             "code": _code_state(db.get_plan(plan_id))}
 
@@ -489,7 +511,15 @@ def list_versions(plan_id: int, kind: str):
     """Version history of one artifact, oldest first."""
     _plan_or_404(plan_id)
     _check_kind(kind)
-    return db.list_versions(plan_id, kind)
+    versions = db.list_versions(plan_id, kind)
+    if kind != "plan":  # which runs used each code version (Step 6 history)
+        column = "page_object_version" if kind == "page_object" else "tests_version"
+        used = {}
+        for run in db.list_runs(plan_id):
+            used.setdefault(run[column], []).append(run["id"])
+        for v in versions:
+            v["runs"] = sorted(used.get(v["version"], []))
+    return versions
 
 
 @app.get("/api/plans/{plan_id}/versions/{kind}/{version}")
@@ -506,12 +536,17 @@ def get_version(plan_id: int, kind: str, version: int):
 @app.get("/api/plans/{plan_id}/diff")
 def diff(plan_id: int, kind: str, a: int, b: int):
     """Text difference from version a to version b."""
-    _plan_or_404(plan_id)
+    plan = _plan_or_404(plan_id)
     _check_kind(kind)
     try:
-        return {"kind": kind, "a": a, "b": b, "diff": db.diff_versions(plan_id, kind, a, b)}
+        text = db.diff_versions(plan_id, kind, a, b)
     except LookupError as err:
         raise HTTPException(status_code=404, detail=str(err))
+    result = {"kind": kind, "a": a, "b": b, "diff": text}
+    if kind == "plan":  # what changed for the tests, in plain words (Step 4 intent changes)
+        old, new = _approved_cases(plan, a), _approved_cases(plan, b)
+        result["changes"] = run_review.intent_changes(old, new) if old and new else []
+    return result
 
 
 @app.post("/api/plans/{plan_id}/versions/{kind}/{version}/restore")
@@ -657,13 +692,14 @@ def review_result(run_id: int, test_name: str, req: ReviewRequest):
 
 @app.post("/api/runs/{run_id}/results/{test_name}/revise")
 def revise_from_feedback(run_id: int, test_name: str, req: ReviseRequest,
-                         x_call_id: str | None = Header(default=None)):
+                         x_call_id: str | None = Header(default=None), fresh: bool = False):
     """The tester says the test is wrong: the model revises its case into a new plan draft.
 
     Nothing changes until the tester confirms the intent changes and approves the plan (G1),
     the code is generated again (Step 3) and the rerun is approved (G2).
     """
-    with progress.track(x_call_id):
+    # fresh=true: "Ask again", skip the cache of identical requests (Step 6)
+    with progress.track(x_call_id), model_client.fresh_calls(fresh):
         return _revise_from_feedback(run_id, test_name, req)
 
 
@@ -855,4 +891,15 @@ def comparison_used(comparison, element_id):
 
 
 # Must come after the API routes, so it only serves files for other paths.
-app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+class FrontendFiles(StaticFiles):
+    """The frontend, with "Cache-Control: no-cache": browsers check for a newer file on every
+    load (a cheap 304 when unchanged), so an update never leaves old scripts running next
+    to new ones. Old cached scripts once disabled the Run tab after an update (Step 6)."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/", FrontendFiles(directory=FRONTEND_DIR, html=True), name="frontend")

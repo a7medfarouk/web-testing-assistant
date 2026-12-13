@@ -222,6 +222,7 @@ function renderPreview(data) {
 function renderReport(data) {
   state.data = data;
   state.selected.clear();
+  refreshUsage(); // the usage bar now shows this page's averages (Step 6)
 
   const unique = data.elements.filter((e) => e.locators.some((l) => l.unique)).length;
   $("page-title").textContent = data.title || "(untitled page)";
@@ -332,6 +333,7 @@ async function withModelProgress(request, show) {
   } finally {
     running = false;
     clearInterval(timer);
+    refreshUsage(); // the averages include this call now (Step 6)
   }
 }
 
@@ -346,23 +348,174 @@ function setWorking(node, working) {
 function showModelResult(answer, usage, isError) {
   modelCard.className = isError ? "card error" : "card";
   $("model-answer").textContent = answer;
-  $("model-usage").textContent = usage
-    ? `Model: ${usage.model}${usage.model_digest ? ` (${usage.model_digest})` : ""}` +
-      ` · Prompt tokens: ${usage.prompt_tokens}` +
-      ` · Output tokens: ${usage.output_tokens}` +
-      ` · Response time: ${usage.response_time_s}s`
-    : "";
+  $("model-usage").replaceChildren(...(usage ? usageNodes(usage, { askAgain: () => askModel(true) }) : []));
   modelCard.hidden = false;
 }
 
-askButton.addEventListener("click", async () => {
+// ---------- model usage labels and averages (Step 6) ----------
+
+function tokenText(value) {
+  return value == null ? "not reported by Ollama" : String(value);
+}
+
+// "2026-12-13T19:55:27+00:00" → "2026-12-13 19:55" (shared by usage, history and maintain.js)
+function when(iso) {
+  return (iso || "").replace("T", " ").slice(0, 16);
+}
+
+// One usage line: tokens and time from Ollama, and whether this was a fresh call, an
+// answer reused from the cache (an identical request), or a stored result shown again.
+function usageText(u, how) {
+  const head = `${u.model}${u.model_digest ? ` (${u.model_digest})` : ""}` +
+    ` · Prompt tokens: ${tokenText(u.prompt_tokens)} · Output tokens: ${tokenText(u.output_tokens)}`;
+  const attempts = u.attempts > 1 ? ` · ${u.attempts} attempts` : "";
+  if (u.reused) {
+    return `${head} · Reused: an identical request was answered from the cache in ${u.response_time_s}s, ` +
+      `no model time (the original call, ${when(u.reused_from)}, took ${u.original_response_time_s ?? "?"}s)`;
+  }
+  if (how === "stored") {
+    return `${head} · Response time: ${u.response_time_s}s${attempts} · Stored result` +
+      (u.time ? ` of the call on ${when(u.time)}` : "") + ": no new model call";
+  }
+  return `${head} · Response time: ${u.response_time_s}s${attempts} · Fresh call`;
+}
+
+// The usage line with its kind chip, plus "Ask again" when the answer was reused.
+function usageNodes(u, { how, askAgain } = {}) {
+  const kind = u.reused ? "reused" : how === "stored" ? "stored" : "fresh";
+  const nodes = [el("span", "usage-kind " + kind, kind), el("span", "", " " + usageText(u, how))];
+  if (u.reused && askAgain) {
+    const btn = el("button", "link", "Ask again (fresh call)");
+    btn.type = "button";
+    btn.title = "Skip the cache and call the model again; the new answer replaces the stored one";
+    btn.addEventListener("click", askAgain);
+    nodes.push(el("span", "", " "), btn);
+  }
+  return nodes;
+}
+
+const usageState = { report: null, listeners: [] }; // listeners: tabs that show stored usage
+
+async function refreshUsage() {
+  const id = state.data?.inspection_id;
+  try {
+    const response = await fetch("/api/usage" + (id ? `?inspection_id=${encodeURIComponent(id)}` : ""));
+    if (!response.ok) return;
+    usageState.report = await response.json();
+  } catch {
+    return; // the bar is a convenience
+  }
+  renderUsageBar();
+  if ($("usage-dialog").open) renderUsageDialog();
+  for (const listener of usageState.listeners) listener();
+}
+
+// The logged calls that made a stored result (to label it "stored" after a reload).
+function storedCalls(match) {
+  return (usageState.report?.calls || []).filter(match).reverse(); // oldest first
+}
+
+function avgText(s) {
+  return s && s.calls ? `${s.avg_response_time_s}s avg over ${s.calls} call${s.calls === 1 ? "" : "s"}` : "no calls yet";
+}
+
+function renderUsageBar() {
+  const r = usageState.report;
+  if (!r) return;
+  const parts = [];
+  if (r.page) parts.push(`This page: ${avgText(r.page)}` + (r.page.reused ? ` + ${r.page.reused} reused` : ""));
+  parts.push(`Session: ${avgText(r.session)}` + (r.session.reused ? ` + ${r.session.reused} reused` : ""));
+  const b = r.browser;
+  const browser = [];
+  if (b?.inspections.count) browser.push(`scan ${b.inspections.avg_scan_s}s`);
+  if (b?.runs.tests) browser.push(`test ${b.runs.avg_test_s}s`);
+  const nodes = [el("span", "usage-bar-label", "Model time"), el("span", "", parts.join(" · "))];
+  if (browser.length) nodes.push(el("span", "usage-bar-label browser", "Browser time"), el("span", "", browser.join(", ") + " avg"));
+  nodes.push(el("span", "usage-bar-more", "Details"));
+  $("usage-bar").replaceChildren(...nodes);
+  $("usage-bar").hidden = false;
+}
+
+function statsRow(label, s) {
+  const tr = el("tr");
+  tr.append(el("th", "", label));
+  const values = s
+    ? [s.calls, s.avg_response_time_s == null ? "—" : `${s.avg_response_time_s}s`,
+      s.total_response_time_s ? `${s.total_response_time_s}s` : "—",
+      s.avg_prompt_tokens ?? "—", s.avg_output_tokens ?? "—", s.tokens_not_reported, s.errors,
+      s.reused ? `${s.reused} (saved ${s.saved_time_s}s)` : "0"]
+    : ["—", "—", "—", "—", "—", "—", "—", "—"];
+  for (const value of values) tr.append(el("td", "", String(value)));
+  return tr;
+}
+
+function renderUsageDialog() {
+  const r = usageState.report;
+  if (!r) return;
+  const table = el("table", "compact usage-table");
+  const head = el("tr");
+  for (const h of ["", "Fresh calls", "Avg response", "Total", "Avg prompt tok.", "Avg output tok.",
+    "Tokens not reported", "Errors", "Reused"]) head.append(el("th", "", h));
+  table.append(head, statsRow("This page", r.page), statsRow("This session", r.session), statsRow("All time", r.all));
+  const parts = [
+    el("p", "helper", "Averages count fresh model calls only. A reused answer (an identical request answered "
+      + "from the cache) took no model time, so it is counted apart, with the model time it saved. "
+      + "Token counts are Ollama's own; none are estimated."),
+    el("div", "table-wrap", ""),
+  ];
+  parts[1].append(table);
+  const b = r.browser;
+  if (b) {
+    parts.push(el("h3", "", "Browser time (not model time)"),
+      el("p", "", `Inspections: ${b.inspections.count}, ${b.inspections.avg_scan_s ?? "—"}s avg per scan. `
+        + `Test runs: ${b.runs.count}, ${b.runs.avg_run_s ?? "—"}s avg per run, `
+        + `${b.runs.avg_test_s ?? "—"}s avg per test (${b.runs.tests} tests).`));
+  }
+  if (r.page) {
+    const by = Object.entries(r.page.by_purpose || {});
+    parts.push(el("h3", "", "This page by purpose"), el("p", "", by.length
+      ? by.map(([p, s]) => `${p}: ${s.calls} fresh${s.avg_response_time_s != null ? ` (${s.avg_response_time_s}s avg)` : ""}`
+        + (s.reused ? `, ${s.reused} reused` : "")).join(" · ")
+      : "No model calls for this page yet."));
+    const calls = el("table", "compact usage-calls");
+    const ch = el("tr");
+    for (const h of ["Time (UTC)", "Purpose", "Plan, version", "Prompt tok.", "Output tok.", "Response", "Kind"]) ch.append(el("th", "", h));
+    calls.append(ch);
+    for (const c of r.calls) {
+      const tr = el("tr", c.error ? "error-row" : c.reused ? "reused-row" : "");
+      const kind = c.error ? `error: ${c.error}` : c.reused ? `reused (original ${c.original_response_time_s ?? "?"}s)` : "fresh";
+      const version = c.version ?? c.plan_version;
+      for (const value of [when(c.time), c.purpose, c.plan_id ? `#${c.plan_id}${version ? ` v${version}` : ""}` : "—",
+        tokenText(c.prompt_tokens), tokenText(c.output_tokens),
+        c.response_time_s != null ? `${c.response_time_s}s` : "—", kind]) {
+        tr.append(el("td", "", String(value)));
+      }
+      calls.append(tr);
+    }
+    const wrap = el("div", "table-wrap", "");
+    wrap.append(calls);
+    parts.push(el("h3", "", `Model calls for this page (${r.calls.length})`), wrap);
+  }
+  parts.push(el("p", "muted", `Session ${r.session_id} (since the backend started). Cache: ${r.cache.entries} `
+    + `stored answer${r.cache.entries === 1 ? "" : "s"}, reused ${r.cache.hits} time${r.cache.hits === 1 ? "" : "s"}.`));
+  $("usage-body").replaceChildren(...parts);
+}
+
+$("usage-bar").addEventListener("click", () => {
+  renderUsageDialog();
+  $("usage-dialog").showModal();
+});
+$("usage-close").addEventListener("click", () => $("usage-dialog").close());
+
+// "Ask the model" on the Inspect tab. fresh: skip the cache ("Ask again").
+async function askModel(fresh = false) {
   askButton.disabled = true;
   const answerNode = $("model-answer");
   showModelResult("Asking the model...", null, false);
   setWorking(answerNode, true);
   try {
     const data = await withModelProgress(async (callId) => {
-      const response = await fetch("/api/summarize", {
+      const response = await fetch("/api/summarize" + (fresh ? "?fresh=true" : ""), {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Call-Id": callId },
         body: JSON.stringify({
@@ -383,7 +536,9 @@ askButton.addEventListener("click", async () => {
   } finally {
     askButton.disabled = false;
   }
-});
+}
+
+askButton.addEventListener("click", () => askModel(false));
 
 filterInput.addEventListener("input", renderRows);
 
@@ -462,6 +617,8 @@ async function loadRecent() {
     /* the list is a convenience; ignore errors */
   }
 }
+
+refreshUsage();
 
 async function reopenInspection(id) {
   statusEl.className = "";

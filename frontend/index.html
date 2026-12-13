@@ -18,7 +18,16 @@
         <button type="button" class="stage" data-stage="maintain" disabled title="Generate the code first">Maintain</button>
       </nav>
     </div>
+    <button id="usage-bar" type="button" class="usage-bar" hidden title="Model response time (fresh calls) apart from browser time. Click for every model call."></button>
   </header>
+
+  <dialog id="usage-dialog" class="usage-dialog" aria-labelledby="usage-title">
+    <div class="usage-dialog-head">
+      <h2 id="usage-title">Model usage and timing</h2>
+      <button id="usage-close" type="button" class="secondary small">Close</button>
+    </div>
+    <div id="usage-body"></div>
+  </dialog>
 
   <main id="stage-inspect">
     <aside>
@@ -173,6 +182,7 @@
       </div>
 
       <div id="plan-body" hidden>
+        <section id="plan-history" class="card history" hidden></section>
         <ul id="plan-problems" class="problems" hidden></ul>
 
         <section id="questions-card" class="card questions" hidden>
@@ -185,6 +195,7 @@
 
         <div class="card plan-toolbar">
           <button id="add-case" type="button" class="secondary">+ Add case</button>
+          <button id="plan-history-btn" type="button" class="secondary" title="Every version of the test plan: compare any two, restore an earlier one">History</button>
           <span id="dirty-note" class="muted" hidden>Unsaved changes. Save to check them.</span>
           <button id="discard-plan" type="button" class="secondary" disabled title="Throw away every unsaved change and go back to the newest saved version">Discard changes</button>
           <button id="save-plan" type="button" class="primary" disabled>Save changes</button>
@@ -230,6 +241,7 @@
       </div>
 
       <div id="code-body" hidden>
+        <section id="code-history" class="card history" hidden></section>
         <section id="locators-card" class="card" hidden>
           <h2>Locators in the page object</h2>
           <p class="helper">Each one was observed during the inspection. Click a row to see it in the code.</p>
@@ -248,6 +260,7 @@
             <button id="tab-page_object" type="button" class="file-tab" role="tab">Page object</button>
             <button id="tab-tests" type="button" class="file-tab active" role="tab">Tests</button>
             <span class="editor-actions">
+              <button id="code-history-btn" type="button" class="secondary" title="Every version of the page object and the tests: compare any two, restore an earlier one">History</button>
               <span id="code-dirty" class="muted" hidden>Unsaved changes</span>
               <button id="save-code" type="button" class="primary" disabled>Save and check</button>
             </span>
@@ -354,5 +367,6 @@
   <script src="code.js"></script>
   <script src="run.js"></script>
   <script src="maintain.js"></script>
+  <script src="history.js"></script>
 </body>
 </html>

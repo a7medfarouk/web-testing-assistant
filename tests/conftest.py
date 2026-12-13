@@ -12,7 +12,7 @@ os.environ["DB_PATH"] = os.path.join(_tmp, "assistant.db")
 
 import pytest  # noqa: E402
 
-from backend import db, storage  # noqa: E402
+from backend import db, model_client, storage  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -23,5 +23,8 @@ def isolated_data(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "INSPECTIONS_DIR", tmp_path / "inspections")
     monkeypatch.setattr(storage, "RUNS_DIR", tmp_path / "runs")
     monkeypatch.setattr(storage, "MODEL_LOG", tmp_path / "model_calls.jsonl")
+    # The cache key includes the model build; never ask a real Ollama for it in tests.
+    monkeypatch.setattr(model_client, "_ask_digest", lambda: "test-digest")
+    monkeypatch.setattr(model_client, "_digest", {"value": None, "at": None})
     db.init_db()
     return tmp_path

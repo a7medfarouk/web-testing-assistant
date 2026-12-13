@@ -777,3 +777,98 @@ label.candidate:has(input:checked) { border-color: var(--accent); background: va
 
 table.compact { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 0.82rem; }
 table.compact td { padding: 4px 6px; border-top: 1px solid var(--border); }
+
+/* ---------- Step 6: usage bar, usage dialog, history and diff ---------- */
+
+.usage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 5px 24px 7px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+}
+.usage-bar:hover { color: var(--text); }
+.usage-bar-label {
+  padding: 0 7px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-weight: 600;
+}
+.usage-bar-label.browser { background: #eef6ee; color: #2c6a37; margin-left: 8px; }
+.usage-bar-more { margin-left: auto; color: var(--accent); text-decoration: underline; }
+
+.usage-kind {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.usage-kind.fresh { background: #dcf3e4; color: #17612f; }
+.usage-kind.reused { background: #fff1d6; color: #8a5a00; }
+.usage-kind.stored { background: var(--soft); color: #475467; }
+.usage button.link { font-size: inherit; }
+
+.usage-dialog {
+  width: min(1000px, 94vw);
+  max-height: 86vh;
+  padding: 18px 22px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+}
+.usage-dialog::backdrop { background: rgba(16, 24, 40, 0.35); }
+.usage-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.usage-dialog-head h2 { margin: 0; }
+.usage-dialog h3 { margin: 16px 0 4px; font-size: 0.92rem; }
+.usage-dialog table.compact th { padding: 4px 6px; text-align: left; font-size: 0.75rem; color: var(--muted); }
+.usage-dialog tr.reused-row td { background: #fffaf0; }
+.usage-dialog tr.error-row td { background: #fdf1ef; color: #7a1a12; }
+
+.history { border-left: 3px solid var(--accent); }
+.history-head { display: flex; align-items: center; gap: 12px; }
+.history-head h2 { margin: 0; }
+.history-head button.secondary.small { margin-left: auto; }
+.history-kinds { display: flex; gap: 4px; }
+.history-list { max-height: 260px; }
+.history-table th { padding: 4px 6px; text-align: left; font-size: 0.75rem; color: var(--muted); }
+.history-table tr { cursor: pointer; }
+.history-table tr:hover td { background: var(--soft); }
+.history-table tr.selected td { background: var(--accent-soft); }
+.history-table td { vertical-align: top; }
+.history-tools { text-align: right; white-space: nowrap; }
+.chip.current { background: var(--accent-soft); color: var(--accent-dark); }
+.source-chip { padding: 0 6px; border-radius: 8px; background: var(--soft); font-size: 0.72rem; }
+.source-chip.model { background: #ece9fe; color: #4a2c9c; }
+.source-chip.tester { background: #e0f0ff; color: #1d4f80; }
+.source-chip.repair { background: #fff1d6; color: #8a5a00; }
+.source-chip.restore { background: #dcf3e4; color: #17612f; }
+.diff-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; font-size: 0.85rem; }
+.diff-picker select { width: auto; padding: 4px 6px; }
+.diff-area { margin-top: 8px; }
+.diff-wrap { overflow: auto; max-height: 60vh; border: 1px solid var(--border); border-radius: 6px; }
+.diff-wrap > p { margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.diff-table { width: 100%; border-collapse: collapse; font: 0.78rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.diff-table td { padding: 0 8px; white-space: pre; }
+.diff-table td.ln { width: 1%; color: #98a2b3; text-align: right; user-select: none; border-right: 1px solid var(--border); }
+.diff-table tr.add td.code { background: #e6f6ea; color: #14532d; }
+.diff-table tr.del td.code { background: #fdecea; color: #7a1a12; }
+.diff-table tr.add td.ln { background: #d3eedb; }
+.diff-table tr.del td.ln { background: #f9d9d5; }
+.diff-table tr.hunk td { padding: 2px 8px; background: var(--accent-soft); color: var(--accent-dark); }
+.version-text { overflow: auto; max-height: 60vh; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--soft); font-size: 0.78rem; }
+.editor-actions button.secondary { width: auto; margin: 0; padding: 6px 12px; font-size: 0.85rem; }

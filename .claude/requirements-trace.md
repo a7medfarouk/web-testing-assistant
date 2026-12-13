@@ -70,14 +70,14 @@ autonomy earn nothing extra.** Expect a code discussion at both submissions.
 | Ask for clarification on ambiguous matches (clarification is a valid outcome) | ✅ | "Which element is … now?", candidates or "none of these"; G3 waits for the answer |
 | Rerun the affected test | ✅ | Run tab opens with the affected tests ticked (G2) |
 
-### Versioning and visibility (2) — Steps 1 and 6
+### Versioning and visibility (2) — Steps 1 and 6 ✅
 | Requirement | Status | Note |
 |---|---|---|
 | Store versions of test cases and code | ✅ | `artifact_versions` |
-| Show text diffs | 🟡 | API `GET /diff` only, no UI |
-| Restore an earlier version | 🟡 | API `POST .../restore` only, no UI |
-| Token usage and response time for each call | ✅ | Shown on the Inspect, Plan and Code screens |
-| **Average response time per session or per page** | ❌ | Step 6 |
+| Show text diffs | ✅ | Step 6 History panel (`frontend/history.js`) in the Plan and Code tabs: any two versions, coloured diff; plan diffs add what changes for the tests (`GET /diff` → `changes`) |
+| Restore an earlier version | ✅ | Step 6: Restore saves a new `restore` version; a restored plan is a draft (G1), restored code is checked before it can run (G2) |
+| Token usage and response time for each call | ✅ | Every usage line on the Inspect, Plan, Code and Run screens, labelled FRESH / REUSED / STORED |
+| **Average response time per session or per page** | ✅ | Step 6: both, in the usage bar on every tab and the usage dialog (`GET /api/usage`, `backend/usage.py`); fresh calls only |
 
 ### Integration and code defense (2) — Step 8 ❌
 Reproducible setup; docs for architecture, resources and limitations; full demo; be able
@@ -88,7 +88,8 @@ to explain the assistant code **and** the generated tests.
 results ✅ → 6. give feedback ✅ → 7. revise and rerun ✅ → 8. rescan the modified site ✅ (practice
 site v1/v2) → 9. find a locator change ✅ → 10. approve a repair ✅ → 11. rerun the affected test ✅.
 Also show: **an ambiguous change** where the assistant asks the tester ✅ (the practice site's
-Sign in button), **a diff between versions** 🟡 (API only), **a restore** 🟡 (API only).
+Sign in button), **a diff between versions** ✅ and **a restore** ✅ (Step 6 History panel; the
+Step 5 repair's diff shows only the repaired locators).
 
 ### Phase 2 submission
 Source and setup; model/resource config; architecture and limitations; **approved test
@@ -107,17 +108,18 @@ end-to-end demo video. `data/` is gitignored, so the plans, code, runs, inspecti
 | Browser and tests run apart from the core app, in a restricted runner/container with **controlled filesystem access** | ✅ | Runner process/container; each run in a fresh temp folder with a minimal environment (Step 4) |
 | **Limit execution to the approved target**; **no unrestricted host commands** | ✅ | Page loads to other hosts blocked by the runner's conftest; fixed pytest command, `python -I`, code checks (Step 4). `/inspect` accepts any http(s) URL, which is fine for inspection |
 | Page content is data, not instructions | ✅ | `textContent`; rule in every prompt |
-| Show **model response time apart from browser/test time** | ✅ | Run summary shows test time apart; each model call shows its own (averages: Step 6) |
-| Use provider token counts; **label any estimates** | 🟡 | See gap G-2 |
+| Show **model response time apart from browser/test time** | ✅ | Run summary shows test time apart; each model call shows its own; the Step 6 usage bar shows model and browser averages apart |
+| Use provider token counts; **label any estimates** | ✅ | Ollama's counts only; a missing count says "not reported by Ollama" (G-2, Step 6); the live progress count is labelled approximate |
 | Document rate limits and resource constraints | ❌ | Step 8 |
-| **Distinguish reused results from fresh calls** | ❌ | Step 6. Needs a definition of "reused" first (e.g. a saved plan or code version shown again without a model call, or a cached inspection) |
+| **Distinguish reused results from fresh calls** | ✅ | Step 6: identical requests come from a cache (`model_cache`) and are labelled REUSED with the original call's time, with "Ask again (fresh call)"; results shown again after a reload are STORED; averages count fresh calls only |
 
 ## Gaps found by the brief check (decide before the step that needs them)
 
 All eight were added to `docs/checklist.md` on 2026-12-13, marked *brief check*, under
 the step they belong to. Tick them there; update this list only if the analysis changes.
-**Resolved:** G-3 (Step 5: `id_map` + current inspection), G-4 and G-5 (Step 4). G-6 is
-answered by a decision (headless, with screenshots and videos). Open: G-1, G-2, G-7, G-8.
+**Resolved:** G-2 (Step 6: "not reported by Ollama"), G-3 (Step 5: `id_map` + current
+inspection), G-4 and G-5 (Step 4). G-6 is answered by a decision (headless, with screenshots
+and videos). Open: G-1, G-7, G-8.
 
 - **G-1 Multi-page workflows (⚠ evaluation risk).** A plan is tied to one inspection,
   meaning one page. `code_check` requires the page object `URL` to equal that page, and
@@ -126,7 +128,7 @@ answered by a decision (headless, with screenshots and videos). Open: G-1, G-2, 
   `title_contains`, `page_text` or `alert_text`. The brief says the site has "a limited
   set of pages and workflows". Decide whether that's enough, or whether a plan needs
   several inspections or page objects.
-- **G-2 Missing token counts.** Ollama leaves out `prompt_eval_count` when the prompt
+- **G-2 Missing token counts.** *(Resolved in Step 6: `tokenText()` in `app.js`.)* Ollama leaves out `prompt_eval_count` when the prompt
   comes from its cache, so `prompt_tokens` can be `None`. The UI then prints
   "Prompt tokens: null" (`app.js:283`, `plan.js:521`, `code.js:422`). Show "not
   reported by Ollama" instead, and never show a silent estimate.

@@ -2,7 +2,7 @@
 
 A human-in-the-loop assistant that helps a tester inspect a web page, design test cases, generate Playwright code, run approved tests and maintain them when the page changes. Built for the *Generative AI for Software Testing* course project.
 
-**Current status: Phase 2, step 5 of 8.** Phase 1 (architecture and guided inspection) is submitted. Phase 2 has storage (step 1), collaborative test design with approval gate G1 (step 2), Page Object Model code generation with checks and review (step 3), execution with approval gate G2, results, feedback and reruns (step 4), and assisted maintenance with approval gate G3: rescan, compare, locator repairs, plus a practice site to demo it on (step 5). The version history UI and timing averages come next. See [Status](#status) and [`docs/checklist.md`](docs/checklist.md).
+**Current status: Phase 2, step 6 of 8.** Phase 1 (architecture and guided inspection) is submitted. Phase 2 has storage (step 1), collaborative test design with approval gate G1 (step 2), Page Object Model code generation with checks and review (step 3), execution with approval gate G2, results, feedback and reruns (step 4), and assisted maintenance with approval gate G3: rescan, compare, locator repairs, plus a practice site to demo it on (step 5), and version history with diffs and restores, page and session averages of model time, and a cache of identical model requests (step 6). The demo rehearsal comes next. See [Status](#status) and [`docs/checklist.md`](docs/checklist.md).
 
 ## Architecture
 
@@ -148,15 +148,33 @@ Switch between v1 and the changed v2 at http://127.0.0.1:8002/admin. v2 renames 
 
 Details: [`docs/phase2-step5-maintenance.md`](docs/phase2-step5-maintenance.md).
 
+## Versions and model usage
+
+**History:** the **History** button in the Plan tab (test plan) and in the Code tab (page object and tests) lists every version, with its source (model, tester, generator, repair, restore), note and the runs that used it.
+- Click a version to compare it with the one before it, or pick any two.
+- The diff is coloured, with line numbers. For plan versions, a summary says what changes for the tests, and marks what removes or loosens a check.
+- **Restore** saves an older version again as the newest one; nothing is deleted. A restored plan is a draft that needs your approval (G1). Restored code is checked before it can run.
+
+**Usage bar** (under the stage buttons, on every tab): the average model response time for this page and for this session (since the backend started), apart from browser time (scans and tests). Click it for every model call on the page, with its tokens and time.
+
+**Every usage line says what it was:**
+- **FRESH:** the model was called;
+- **REUSED:** an identical request was answered from the cache, with no model time; the line shows the original call's time;
+- **STORED:** a saved result shown again after a reload, with no new call.
+
+A reused answer has **Ask again (fresh call)**, which skips the cache. Averages count fresh calls only. A token count Ollama didn't report says "not reported by Ollama".
+
+Details: [`docs/phase2-step6-versioning.md`](docs/phase2-step6-versioning.md).
+
 ## Saved data
 
 Everything the assistant saves goes to `data/` (a mounted folder in Docker):
 
 - `data/inspections/<host>_<timestamp>.json`: every inspection, exactly as the runner returned it. The model only ever sees elements from these files.
-- `data/model_calls.jsonl`: one line per model call with the model, prompt and output tokens, and response time. Token counts come from Ollama. Test-design calls also record `purpose` (`plan_design` / `plan_refine`), the plan and version, and the number of attempts. Code calls record `purpose` `code_generate` / `code_fix`, the plan version and how many errors were left after the call. Revisions from run feedback record `purpose` `run_revise`, the run and the case.
+- `data/model_calls.jsonl`: one line per model call with the model, prompt and output tokens, and response time. Token counts come from Ollama. Test-design calls also record `purpose` (`plan_design` / `plan_refine`), the plan and version, and the number of attempts. Code calls record `purpose` `code_generate` / `code_fix`, the plan version and how many errors were left after the call. Revisions from run feedback record `purpose` `run_revise`, the run and the case. Every line records the backend `session` and whether the answer was `reused` from the cache; code calls record the `tests_version` they produced.
 - `data/runs/<run id>/<test>.png` and `.webm`: the screenshot and video of every test in a run. Not tracked in git.
 - `data/inspections/<host>_<timestamp>.png`: the page screenshot taken during that inspection.
-- `data/assistant.db`: SQLite database, created on startup. Holds test plans, every version of the test cases and code (never overwritten, so versions can be compared and restored) and test runs. Not tracked in git. Details: [`docs/phase2-step1-storage.md`](docs/phase2-step1-storage.md).
+- `data/assistant.db`: SQLite database, created on startup. Holds test plans, every version of the test cases and code (never overwritten, so versions can be compared and restored), test runs, rescans, and the cache of model answers. Not tracked in git. Details: [`docs/phase2-step1-storage.md`](docs/phase2-step1-storage.md).
 
 ## Tests
 
@@ -181,7 +199,8 @@ uv run pytest      # runs tests/ with a temporary data folder; the real data/ is
 | Playwright code with POM: generated page object, model-written tests, checks, code review | Done (Phase 2, step 3) |
 | Execution: approval G2, isolated headless runs, screenshots, videos, feedback, revision, reruns | Done (Phase 2, step 4) |
 | Maintenance: rescan, compare, evidence-backed locator repairs, ambiguity questions, approval G3, practice site | Done (Phase 2, step 5) |
-| Version history UI (diff, restore), timing averages | Phase 2, step 6 |
+| Version history (diff, restore), page and session model-time averages, cache of identical model requests | Done (Phase 2, step 6) |
+| Demo rehearsal on the practice site | Phase 2, step 7 |
 
 ## Project layout
 
@@ -190,9 +209,9 @@ backend/    FastAPI app (main.py), config.py, model_client.py, storage.py (inspe
             plan_design.py (test case format, prompt, validation),
             codegen.py (page object, test prompt), code_check.py (checks on the generated code),
             run_review.py (intent changes, revision from feedback),
-            maintenance.py (rescan comparison, locator repairs)
+            maintenance.py (rescan comparison, locator repairs), usage.py (model usage and timing)
 frontend/   index.html, style.css, app.js (Inspect screen), plan.js (Plan screen), code.js (Code screen),
-            run.js (Run screen), maintain.js (Maintain screen)
+            run.js (Run screen), maintain.js (Maintain screen), history.js (version history panel)
 practice/   server.py and pages/: the two-version practice site (port 8002)
 runner/     server.py (API), inspector.py (page inspection), executor.py (isolated test runs)
 ollama/     pull-model.sh, warmup.sh

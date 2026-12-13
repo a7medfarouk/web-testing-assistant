@@ -80,6 +80,16 @@ CREATE TABLE IF NOT EXISTS run_results (
     reviewed_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS model_cache (
+    key         TEXT PRIMARY KEY,
+    model       TEXT,
+    answer      TEXT NOT NULL,
+    usage       TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    hits        INTEGER NOT NULL DEFAULT 0,
+    last_hit_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS rescans (
     id                  INTEGER PRIMARY KEY,
     plan_id             INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
@@ -520,3 +530,31 @@ def apply_rescan(rescan_id, choices, id_map, repairs, page_object_version=None):
         if cur.rowcount == 0:
             raise LookupError("No open rescan with this id.")
     return get_rescan(rescan_id)
+
+
+# ---------- Step 6: model-call cache ----------
+
+def get_cached_call(key):
+    """The stored answer for an identical earlier model request, or None. Counts the hit."""
+    with _connect() as conn:
+        row = conn.execute("SELECT * FROM model_cache WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            return None
+        conn.execute("UPDATE model_cache SET hits = hits + 1, last_hit_at = ? WHERE key = ?", (_now(), key))
+    return {**dict(row), "usage": json.loads(row["usage"])}
+
+
+def put_cached_call(key, model, answer, usage):
+    """Store (or replace, after a fresh call) the answer to one model request."""
+    with _connect() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO model_cache (key, model, answer, usage, created_at, hits) "
+            "VALUES (?, ?, ?, ?, ?, 0)",
+            (key, model, answer, json.dumps(usage), _now()),
+        )
+
+
+def cache_stats():
+    with _connect() as conn:
+        row = conn.execute("SELECT COUNT(*) AS entries, COALESCE(SUM(hits), 0) AS hits FROM model_cache").fetchone()
+    return dict(row)

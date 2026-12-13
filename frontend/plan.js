@@ -24,7 +24,8 @@ const planUI = {
   draft: null, // the plan JSON being edited
   dirty: false,
   busy: false,
-  usage: null,
+  usage: null, // usage of the last design/refine call made here (fresh or reused)
+  lastRequest: null, // { planId, body } of that call, to ask again without the cache
 };
 const planBoxes = new Map();
 let planHoverId = null;
@@ -161,6 +162,22 @@ async function loadPlan(planId) {
   }
   renderPlan();
   updateCodeStage(plan, plan.code); // in code.js
+  refreshHistory("plan", plan.id); // in history.js
+}
+
+function togglePlanHistory() {
+  const node = $("plan-history");
+  if (!planUI.plan) return;
+  if (!node.hidden) {
+    closeHistory("plan");
+    return;
+  }
+  openHistory("plan", node, {
+    planId: planUI.plan.id, kinds: ["plan"], kind: "plan",
+    isDirty: () => planUI.dirty,
+    onRestored: () => loadPlan(planUI.plan.id),
+  });
+  node.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function updateElementsPill() {
@@ -198,26 +215,30 @@ async function saveDraft(note) {
   await loadPlan(planId);
 }
 
-async function design(refine) {
-  if (!refine && planUI.dirty &&
+async function design(refine, again = null) {
+  if ((!refine || again) && planUI.dirty &&
       !confirm("You have unsaved edits. Design a new plan anyway? Your edits will be lost.")) return;
   setBusy(true);
   setWorking($("plan-status"), true);
   try {
-    const planId = await ensurePlan();
-    if (refine && planUI.dirty) await saveDraft("Edited by the tester (before refine)");
-    const result = await withModelProgress((callId) => api(`/api/plans/${planId}/generate`, {
+    const planId = again ? again.planId : await ensurePlan();
+    if (refine && !again && planUI.dirty) await saveDraft("Edited by the tester (before refine)");
+    // again: the exact request of the last call, sent with fresh=true so the cache is skipped
+    const body = again ? again.body : {
+      goal: $("plan-goal").value.trim() || null,
+      requirements: $("plan-reqs").value.trim() || null,
+      element_ids: [...state.selected],
+      base: refine ? planUI.draft : null,
+    };
+    const result = await withModelProgress((callId) => api(`/api/plans/${planId}/generate${again ? "?fresh=true" : ""}`, {
       method: "POST",
       headers: { "X-Call-Id": callId },
-      body: JSON.stringify({
-        goal: $("plan-goal").value.trim() || null,
-        requirements: $("plan-reqs").value.trim() || null,
-        element_ids: [...state.selected],
-        base: refine ? planUI.draft : null,
-      }),
+      body: JSON.stringify(body),
     }), (text) => setStatus(text));
     setWorking($("plan-status"), false);
     planUI.usage = result.usage;
+    planUI.usageVersion = result.version ?? null;
+    planUI.lastRequest = { planId, body, refine };
     await loadPlan(planId);
     const s = result.summary;
     setStatus(
@@ -555,15 +576,30 @@ function renderApproval() {
     }
   }
 
-  const u = planUI.usage;
-  $("plan-usage").hidden = !u;
-  if (u) {
-    $("plan-usage").textContent =
-      `Last model call: ${u.model}${u.model_digest ? ` (${u.model_digest})` : ""}` +
-      ` · Prompt tokens: ${u.prompt_tokens} · Output tokens: ${u.output_tokens}` +
-      ` · Response time: ${u.response_time_s}s` + (u.attempts > 1 ? ` · ${u.attempts} attempts` : "");
-  }
+  renderPlanUsage();
 }
+
+// The model call behind the newest plan version: made here (fresh or reused, with "Ask
+// again" for a reused one), or, after a reload, the stored result from the usage log.
+function renderPlanUsage() {
+  const node = $("plan-usage");
+  const latest = planUI.version;
+  let u = null;
+  let how = "fresh";
+  if (planUI.usage && planUI.usageVersion === latest?.version) {
+    u = planUI.usage;
+  } else if (latest && latest.source === "model" && planUI.plan) {
+    u = storedCalls((c) => c.plan_id === planUI.plan.id && c.version === latest.version &&
+      (c.purpose === "plan_design" || c.purpose === "plan_refine") && !c.error).pop() || null;
+    how = "stored";
+  }
+  node.hidden = !u;
+  if (!u) return;
+  const again = planUI.lastRequest && planUI.usage === u && u.reused
+    ? () => design(planUI.lastRequest.refine, planUI.lastRequest) : null;
+  node.replaceChildren(el("span", "", "Model call for this version: "), ...usageNodes(u, { how, askAgain: again }));
+}
+usageState.listeners.push(() => { if (planUI.plan) renderPlanUsage(); });
 
 // Intent changes since the last approved version (Step 4). Approval needs them confirmed.
 let planAckVersion = null;
@@ -631,6 +667,7 @@ $("design-btn").addEventListener("click", () => design(false));
 $("refine-btn").addEventListener("click", () => design(true));
 $("save-plan").addEventListener("click", savePlan);
 $("discard-plan").addEventListener("click", discardChanges);
+$("plan-history-btn").addEventListener("click", togglePlanHistory);
 $("approve-btn").addEventListener("click", approvePlan);
 $("plan-ack").addEventListener("change", renderApproval);
 $("add-case").addEventListener("click", () => {

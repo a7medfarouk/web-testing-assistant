@@ -520,7 +520,8 @@ def generate(inspection, elements, goal, requirements, base=None):
     for attempt in (1, 2):
         progress.stage(("Refining the plan" if base else "Designing tests") if attempt == 1
                        else "Asking again: the reply wasn't readable JSON")
-        answer, usage = model_client.chat(messages, format=response_schema(), options=MODEL_OPTIONS)
+        answer, usage = model_client.cached_chat(messages, format=response_schema(), options=MODEL_OPTIONS,
+                                                 valid=model_client.is_json_object)
         if total is None:
             total = dict(usage)
         else:

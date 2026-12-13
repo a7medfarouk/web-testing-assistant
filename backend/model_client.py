@@ -1,9 +1,12 @@
+import hashlib
 import json
-from time import perf_counter
+from contextlib import contextmanager
+from contextvars import ContextVar
+from time import monotonic, perf_counter
 
 import httpx
 
-from backend import progress
+from backend import db, progress
 from backend.config import OLLAMA_MODEL, OLLAMA_URL
 
 KEY_ATTRIBUTES = ("id", "name", "type", "placeholder", "aria-label", "href", "role", "data-testid", "required")
@@ -52,8 +55,19 @@ def build_messages(goal, page, elements):
     ]
 
 
+_digest = {"value": None, "at": None}
+DIGEST_TTL_S = 60
+
+
 def model_digest():
-    """Short id of the installed model build (its version), or None."""
+    """Short id of the installed model build (its version), or None. Asked at most once a minute."""
+    if _digest["at"] is not None and monotonic() - _digest["at"] < DIGEST_TTL_S:
+        return _digest["value"]
+    _digest["value"], _digest["at"] = _ask_digest(), monotonic()
+    return _digest["value"]
+
+
+def _ask_digest():
     try:
         tags = httpx.get(f"{OLLAMA_URL}/api/tags", timeout=10).json()
         for m in tags.get("models", []):
@@ -131,6 +145,60 @@ def _stream(body, started, timeout):
     raise ModelError("Ollama stopped before the reply was complete.")
 
 
+# ---------- cache of identical requests (Step 6) ----------
+#
+# An identical request (same model build, messages, schema and options) is answered from
+# the cache instead of calling the model again. The usage says so: reused=True, the time
+# and response time of the original call, and the (tiny) lookup time. A request made inside
+# fresh_calls() skips the cache and replaces the stored answer: that is "Ask again".
+
+_fresh = ContextVar("fresh_model_calls", default=False)
+
+
+@contextmanager
+def fresh_calls(enabled=True):
+    """Model calls in this block skip the cache (the tester asked for a fresh answer)."""
+    token = _fresh.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _fresh.reset(token)
+
+
+def cache_key(messages, format=None, options=None):
+    request = {"model": OLLAMA_MODEL, "digest": model_digest(), "messages": messages,
+               "format": format, "options": options}
+    return hashlib.sha256(json.dumps(request, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def cached_chat(messages, format=None, options=None, valid=None, use_cache=True):
+    """chat() with the cache. Returns (answer, usage); usage["reused"] says which it was.
+
+    valid(answer) -> bool: only answers that pass are stored or reused (e.g. readable JSON).
+    """
+    key = cache_key(messages, format, options)
+    if use_cache and not _fresh.get():
+        started = perf_counter()
+        hit = db.get_cached_call(key)
+        if hit is not None and (valid is None or valid(hit["answer"])):
+            progress.stage("Reusing the stored answer to the same request")
+            usage = {**hit["usage"], "reused": True, "reused_from": hit["created_at"],
+                     "original_response_time_s": hit["usage"].get("response_time_s"),
+                     "response_time_s": round(perf_counter() - started, 3)}
+            return hit["answer"], usage
+    answer, usage = chat(messages, format=format, options=options)
+    if valid is None or valid(answer):
+        db.put_cached_call(key, usage.get("model"), answer, usage)
+    return answer, {**usage, "reused": False}
+
+
+def is_json_object(answer):
+    try:
+        return isinstance(json.loads(answer), dict)
+    except ValueError:
+        return False
+
+
 def chat_json(messages, schema, options=None, stage=None):
     """A chat call whose reply must be a JSON object in `schema`. One retry if it isn't.
 
@@ -142,7 +210,7 @@ def chat_json(messages, schema, options=None, stage=None):
     for attempt in (1, 2):
         if stage:
             progress.stage(stage if attempt == 1 else f"{stage}: asking again, the reply wasn't readable JSON")
-        answer, usage = chat(messages, format=schema, options=options)
+        answer, usage = cached_chat(messages, format=schema, options=options, valid=is_json_object)
         if total is None:
             total = dict(usage)
         else:
@@ -163,4 +231,4 @@ def chat_json(messages, schema, options=None, stage=None):
 
 def ask_model(goal, page, elements):
     """Send the selected elements to Ollama. Returns (answer, usage)."""
-    return chat(build_messages(goal, page, elements))
+    return cached_chat(build_messages(goal, page, elements))

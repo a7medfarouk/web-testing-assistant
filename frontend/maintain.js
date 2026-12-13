@@ -248,10 +248,6 @@ function renderRepairCard(rescan) {
   }
 }
 
-function when(s) {
-  return (s || "").replace("T", " ").slice(0, 16);
-}
-
 function chosenCandidate(item) {
   const id = maintainUI.choices[item.element_id];
   return id == null ? null : item.candidates.find((c) => c.element_id === id) || null;

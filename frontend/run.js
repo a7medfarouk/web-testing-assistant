@@ -128,20 +128,21 @@ async function markRealFailure(result, note) {
   }
 }
 
-async function reviseTest(result, feedback, statusNode, buttons) {
+// fresh: "Ask again", skip the cache of identical model requests (Step 6).
+async function reviseTest(result, feedback, statusNode, buttons, fresh = false) {
   for (const b of buttons) b.disabled = true;
   statusNode.className = "";
   setWorking(statusNode, true);
   try {
     const version = await withModelProgress((callId) =>
-      api(`/api/runs/${runUI.run.id}/results/${encodeURIComponent(result.test_name)}/revise`, {
+      api(`/api/runs/${runUI.run.id}/results/${encodeURIComponent(result.test_name)}/revise${fresh ? "?fresh=true" : ""}`, {
         method: "POST",
         headers: { "X-Call-Id": callId },
         body: JSON.stringify({ feedback }),
       }), (text) => { statusNode.textContent = text; });
     runUI.revision = {
       testName: result.test_name, caseId: result.case_id, version,
-      reasons: version.reasons, usage: version.usage, code: null,
+      reasons: version.reasons, usage: version.usage, code: null, result, feedback,
     };
     planUI.inspectionId = null; // the Plan tab reloads the new draft next time
     await loadRun(runUI.run.id);
@@ -408,8 +409,12 @@ function renderRevision() {
   }
   const u = rev.usage;
   if (u) {
-    card.append(el("p", "usage", `Model call (revision): ${u.model} · Prompt tokens: ${u.prompt_tokens} · ` +
-      `Output tokens: ${u.output_tokens} · Response time: ${u.response_time_s}s`));
+    const line = el("p", "usage");
+    const status = el("span", "");
+    const again = u.reused && !approvedNow
+      ? () => reviseTest(rev.result, rev.feedback, status, [], true) : null;
+    line.append(el("span", "", "Model call (revision): "), ...usageNodes(u, { askAgain: again }), el("span", "", " "), status);
+    card.append(line);
   }
 
   const status = el("p", "");

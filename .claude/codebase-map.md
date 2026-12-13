@@ -1,7 +1,8 @@
 # Codebase map (Claude's reference)
 
-Written 2026-12-13 at commit `a0e3b85`; updated 2026-12-13 after Phase 2 Step 5
-(Steps 1–5 done; Step 6 next). Steps 4–5: see `docs/phase2-step4-execution.md`, `docs/phase2-step5-maintenance.md`.
+Written 2026-12-13 at commit `a0e3b85`; updated 2026-12-13 after Phase 2 Step 6
+(Steps 1–6 done; Step 7 next). Steps 4–6: see `docs/phase2-step4-execution.md`,
+`docs/phase2-step5-maintenance.md`, `docs/phase2-step6-versioning.md`.
 Read this instead of re-parsing the code. If a fact here looks wrong, check the
 named file and fix this map. Human-facing docs: `README.md`, `architecture.md`,
 `docs/checklist.md` (progress + next steps), `docs/phase2-stepN-*.md` (one per step).
@@ -57,7 +58,8 @@ pytest-playwright. The Docker images were not rebuilt after Steps 4–5 (open it
 - `data/inspections/<host>_<YYYYmmdd_HHMMSS_ffffff>.json` (+ `.png`): runner result as
   returned; `screenshot_png` popped out to the PNG, `has_screenshot` flag added.
   The file stem **is** the `inspection_id`.
-- `data/model_calls.jsonl`: one line per model call, appended by every live call.
+- `data/model_calls.jsonl`: one line per model call, appended by every live call (also
+  reused ones, with `reused: true`). Since Step 6 every line has `session` (= `storage.SESSION_ID`).
 - `data/assistant.db`: SQLite, created by `db.init_db()` at backend import.
 - `data/runs/<run id>/<test>.png|.webm`: screenshot and video of every test (Step 4).
 - A rescan (Step 5) is saved as a normal inspection file; `rescans` in the DB links it to its plan.
@@ -70,7 +72,8 @@ pytest-playwright. The Docker images were not rebuilt after Steps 4–5 (open it
 
 ### `backend/storage.py` — inspection files + usage log
 `save_inspection(result) -> id` · `load_inspection(id) -> dict|None` ·
-`screenshot_path(id)` · `log_model_call(record)` (prepends `time`) · `list_inspections(limit)`
+`screenshot_path(id)` · `log_model_call(record)` (prepends `time`, `session`) · `SESSION_ID`
+(one per backend start, Step 6) · `list_inspections(limit)`
 (Recent inspections) · `save_run_file` / `run_file_path` (`data/runs/`, names checked).
 `_file()` rejects ids that aren't a bare filename (path traversal guard).
 
@@ -88,6 +91,15 @@ pytest-playwright. The Docker images were not rebuilt after Steps 4–5 (open it
   unreadable JSON, usage summed, `attempts`; sets the progress stage. Used by codegen and run_review.
 - `KEY_ATTRIBUTES` (attributes shown to the model), `compact()`, `ask_model()` (Phase 1
   "summarize selected elements" prompt).
+- **Cache (Step 6):** `cached_chat(messages, format, options, valid=None, use_cache=True)` is
+  what every caller uses (`chat_json`, `ask_model`, `plan_design.generate`); `chat` stays the
+  raw call (test fakes still replace `chat`). Key = SHA-256 of model, `model_digest()`,
+  messages, format, options (`cache_key`). A hit returns usage with `reused: True`,
+  `reused_from`, `original_response_time_s`, lookup time as `response_time_s`; misses add
+  `reused: False`. `valid(answer)` gates storing and reusing (`is_json_object` for JSON
+  calls). `with fresh_calls(enabled):` (ContextVar) skips the cache and replaces the stored
+  answer: endpoints wrap it around `?fresh=true`. `model_digest()` is cached 60 s
+  (`_digest`, `_ask_digest`; tests patch `_ask_digest`).
 
 ### `backend/progress.py` — live progress of model calls
 Browser sends a random `X-Call-Id` header and polls `GET /api/progress/{id}`. Endpoints
@@ -108,6 +120,8 @@ Tables:
 - `runs(id, plan_id, page_object_version, tests_version, status['approved'|'running'|'finished'|'error'], approved_at, started_at, finished_at, duration_s, target, selected JSON, error, blocked JSON)`
 - `run_results(id, run_id, test_name, outcome['passed'|'failed'|'error'|'skipped'], duration_s, message, screenshot, case_id, details, video, review['real_failure'|'revised'], feedback, reviewed_at)`
 - `rescans(id, plan_id, base_inspection_id, new_inspection_id, comparison JSON, status['open'|'applied'|'superseded'], created_at, choices JSON, id_map JSON {rescan id: plan id}, repairs JSON {changes, unresolved, warnings, kept}, page_object_version, applied_at)` (Step 5)
+- `model_cache(key PK, model, answer, usage JSON, created_at, hits, last_hit_at)` (Step 6):
+  `get_cached_call(key)` (counts the hit), `put_cached_call(...)` (INSERT OR REPLACE), `cache_stats()`
 
 Key behaviour:
 - `save_version(kind='plan')` **resets plan status to draft** (approved_version kept for
@@ -201,6 +215,7 @@ locators[...], tests_by_case{case_id: func}, ready}`. Problem = `{level, file
 | Method/path | What |
 |---|---|
 | `GET /api/progress/{call_id}` | live model progress (404 until the request starts) |
+| `GET /api/usage?inspection_id=` | Step 6: `usage.report`: `page`, `session`, `all` stats, `browser` time, the page's `calls`, `cache` |
 | `POST /api/inspect` `{url}` | → runner `/inspect` (timeout 120 s), save, return `{inspection_id, ...result}` |
 | `GET /api/inspections/{id}/screenshot` | PNG |
 | `POST /api/summarize` `{inspection_id, goal, element_ids}` | Phase 1 model call, logged |
@@ -211,9 +226,9 @@ locators[...], tests_by_case{case_id: func}, ready}`. Problem = `{level, file
 | `POST /api/plans/{id}/generate` `{goal, requirements, element_ids, base}` | model design (`base` null) or refine; always saved as new version (source `model`) even with errors |
 | `POST /api/plans/{id}/approve` `{version}` | G1; 409 unless newest + `can_approve` |
 | `POST /api/plans/{id}/code` | Step 3: needs approved plan; builds PO, model writes tests, saves both (PO source `generator`, tests `model`) |
-| `GET /api/plans/{id}/versions?kind=` | history (no content) |
+| `GET /api/plans/{id}/versions?kind=` | history (no content); code kinds add `runs` (run ids that used each version) |
 | `GET /api/plans/{id}/versions/{kind}/{v}` | one version (+ problems if plan) |
-| `GET /api/plans/{id}/diff?kind=&a=&b=` | unified diff |
+| `GET /api/plans/{id}/diff?kind=&a=&b=` | unified diff; plan diffs add `changes` (`run_review.intent_changes`) |
 | `POST /api/plans/{id}/versions/{kind}/{v}/restore` | restore as new version |
 | `GET /api/inspections` | Recent inspections, newest plan status; rescans carry `rescan_of` |
 | `GET /api/inspections/{id}?current=true` | the plan's **current** inspection (after a repair: the renumbered rescan, `screenshot_id`) |
@@ -225,9 +240,11 @@ locators[...], tests_by_case{case_id: func}, ready}`. Problem = `{level, file
 | `GET /api/plans/{id}/rescans`, `GET /api/rescans/{id}` | rescan history, one rescan |
 | `POST /api/rescans/{id}/apply` `{choices}` | **G3**: only locator lines change (PO source `repair`); plan + tests untouched; returns affected tests |
 
-`_code_state(plan)`: latest PO + tests; `stale` = plan not approved or
-`approved_version != code's plan_version`; `ready = checks.ready and not stale`; adds a
-warning for locators of elements marked `missing` (Step 5).
+`_code_state(plan)`: latest PO + tests; `stale` = plan not approved, or the approved
+version's **cases differ** from those of the code's `plan_version` (`_same_cases`, Step 6:
+an identical restored plan doesn't make code stale); `ready = checks.ready and not stale`;
+adds a warning for locators of elements marked `missing` (Step 5).
+`?fresh=true` on `/api/summarize`, `/generate`, `/code`, `/revise` → `model_client.fresh_calls`.
 `_plan_inspection(plan) -> (inspection, id)`: the plan's own inspection, or after an applied
 rescan the rescan renumbered with its `id_map` (+ kept missing elements). **Use it, not
 `load_inspection(plan["inspection_id"])`**: checks, codegen, validation, runs and revisions do.
@@ -235,13 +252,20 @@ Approving a plan version whose intent changed (vs the last approved one) needs
 `acknowledge_changes: true` (409 with the list otherwise; `run_review.intent_changes`).
 
 Model-call log records: `purpose` ∈ (none for Phase 1, `plan_design`, `plan_refine`,
-`code_generate`, `code_fix`, `run_revise`), plus ids, versions, counts, usage, `error` if failed.
+`code_generate`, `code_fix`, `run_revise`), plus ids, versions, counts, usage, `error` if failed,
+`session`, `reused` (Step 6); code calls also `tests_version` (logged after saving).
 
 ### `backend/run_review.py` — Step 4: intent changes and revisions
 `intent_changes(old_plan, new_plan)` (cases/steps/expected removed, added, changed;
 `weakens` for removals and looser text values). `revise_case(...)` asks the model to revise
 one case from feedback + failure output; `ground_case` re-labels bases (observed only if the
 run output shows it, requirement only if the feedback says it).
+
+### `backend/usage.py` — Step 6: usage and timing
+`read_log()` (skips unreadable lines; purpose None → `summarize`), `stats(records)` (fresh
+calls only for averages; `reused`, `saved_time_s`, `tokens_not_reported`, `by_purpose`),
+`page_scope(inspection_id)` (the page's inspections incl. rescans, and plans; a rescan id
+maps to its base), `browser_time(...)` (scan, run and test averages), `report(id)`.
 
 ### `backend/maintenance.py` — Step 5: rescan comparison and repairs (no model)
 `score(old, new) -> (0..1, evidence)` (None for different kinds; weights in `WEIGHTS`);
@@ -278,7 +302,10 @@ timeout, JUnit parsing → `{results, duration_s, error, blocked, exit_code, out
 
 ## 7. Frontend (`frontend/`, no build step)
 
-Plain scripts loaded in order `app.js` → `plan.js` → `code.js` → `run.js` → `maintain.js`, sharing globals.
+Plain scripts loaded in order `app.js` → `plan.js` → `code.js` → `run.js` → `maintain.js` → `history.js`, sharing globals.
+**Every top-level name must be unique across the scripts**: a second declaration silently
+replaces the first (history.js's `renderHistory` once replaced run.js's and broke runs).
+`tests/test_frontend.py` enforces it. Served by `FrontendFiles` (StaticFiles + `Cache-Control: no-cache`).
 - `app.js`: Inspect stage. `$`, `el`, `describe`, `state{data, selected}`, `scrollWithin`;
   shared model-progress helpers `withModelProgress(request(callId), show(text))`,
   `progressText`, `setWorking(node, on)` (animated `.working` bar; status setters must use
@@ -290,19 +317,33 @@ Plain scripts loaded in order `app.js` → `plan.js` → `code.js` → `run.js` 
   `showStage(name)` for the stage bar (`inspect|plan|code|run|maintain`), "Ask the model",
   Recent inspections (`loadRecent`, `reopenInspection` with `?current=true`), `shotUrl(data)`
   (uses `screenshot_id` after a repair).
+  Step 6: `askModel(fresh)`; usage helpers `tokenText` ("not reported by Ollama"),
+  `usageText(u, how)` / `usageNodes(u, {how, askAgain})` (FRESH / REUSED / STORED chip, "Ask
+  again (fresh call)"), `when(iso)`; `usageState{report, listeners}`, `refreshUsage()` (after
+  every `withModelProgress` and `renderReport`), `storedCalls(match)`; usage bar `#usage-bar`
+  and dialog `#usage-dialog`.
 - `plan.js`: Plan stage. `api(url, options)` fetch helper, `planUI{inspectionId, plan,
   version, draft, dirty}`, `openPlan/loadPlan/ensurePlan/design(refine)/savePlan/approvePlan`,
   `discardChanges` (back to newest saved version), Confirm/Undo on assumptions,
-  structured case editor, questions, problems, preview boxes. `api()` merges
+  structured case editor, questions, problems, preview boxes. Step 6: `design(refine,
+  again)` (again = `planUI.lastRequest`, resent with `fresh=true`), `renderPlanUsage()`
+  (fresh/reused, or stored from the log by plan + version), `togglePlanHistory()`. `api()` merges
   `options.headers` over the JSON content type. Duplicates
   ACTIONS/CHECKS/BASES from `plan_design.py` — **keep both in sync**.
 - `code.js`: Code stage. `codeUI{planId, plan, code, files, text, active, module, calls}`;
   CodeMirror 5.65.18 from cdnjs with `plainEditor` fallback; `generateCode/saveCode`,
-  checks list with jump-to-line, locators table, usage.
+  checks list with jump-to-line, locators table, usage. Step 6: `generateCode(fresh)`,
+  `renderCodeUsage()` (stored by `tests_version`, older logs: the newest generation),
+  `toggleCodeHistory()`.
 - `run.js`: Run stage (Step 4). `runUI`; G2 approve-and-run with a test checklist, history,
   results with screenshot/video, feedback (real bug / revise), revision card.
 - `maintain.js`: Maintain stage (Step 5). `maintainUI`; rescan, summary chips, before/after
   screenshots, cards for used elements (evidence, ambiguity radios), other changes, G3, rerun.
+- `history.js`: History panel (Step 6). `openHistory(name, node, {planId, kinds, kind,
+  isDirty, onRestored})`, `refreshHistory(name, planId)` (tabs call it after loading),
+  `closeHistory`; version list with marks, `showDiff` (`diffTable` parses the unified diff;
+  plan `changes` above it), `showFullVersion`, `restoreVersion` (confirm, POST restore,
+  reload the tab via `onRestored`).
 
 Colours: unticked element boxes blue (`--accent`), ticked violet (`--selected`, with ✓),
 hover orange (#d9480f), "ok/confirmed" green.
@@ -320,7 +361,10 @@ hover orange (#d9480f), "ok/confirmed" green.
   streamed `chat` with a fake `httpx.stream`, progress API), `test_executor.py` (Step 4;
   real headless runs on a local page, skipped without Chromium), `test_run_review.py`,
   `test_maintenance.py` (Step 5; `fixtures/practice_v1.json`/`v2.json` are real scans of the
-  practice site; one test scans it with a real browser).
+  practice site; one test scans it with a real browser), `test_versioning.py` (Step 6:
+  cache, usage, history; imports helpers from `test_api`).
+- `conftest.py` also patches `model_client._ask_digest` (no Ollama call for the cache key).
+- `test_frontend.py`: unique top-level names across `frontend/*.js`, every script loaded, `no-cache` headers.
 - `uv run` fails on this Windows machine because `.venv` is a Linux venv (from WSL/Docker)
   it can't delete. Don't delete it; run tests with
   `UV_PROJECT_ENVIRONMENT=<scratchpad>/venv uv run --frozen pytest`.
@@ -342,7 +386,6 @@ hover orange (#d9480f), "ok/confirmed" green.
 
 ## 10. What's next (from `docs/checklist.md`)
 
-Step 6 — versioning UI (history, diff, restore per plan and code file; `repair` versions
-included) and timing averages (session/page model response time, test time apart, label
-missing token counts). Then Step 7 demo rehearsal on the practice site, Step 8
-docs/submission (rebuild and try the Docker images).
+Step 7 — rehearse and record the demo on the practice site (including a version diff and a
+restore). Step 8 — docs/submission: `architecture.md` for Phase 2, rate limits, hardware in
+the usage evidence, exports, rebuild and try the Docker images.

@@ -368,7 +368,16 @@ def test_generate_code_saves_both_files_checked(client, approved_plan, fake_mode
     assert [c["purpose"] for c in body["calls"]] == ["code_generate"]
     log = model_log(isolated_data)[-1]
     assert log["purpose"] == "code_generate" and log["plan_version"] == 1 and log["errors_after"] == 0
+    assert log["tests_version"] == body["tests"]["version"] and log["reused"] is False  # Step 6
     assert client.get(f"/api/plans/{approved_plan}").json()["code"]["ready"] is True
+
+    # Step 6: generating again from the same approved plan reuses the answer, unless fresh=true
+    again = generate_code(client, approved_plan).json()
+    assert again["calls"][0]["reused"] is True and again["tests"]["version"] == 2
+    assert model_log(isolated_data)[-1]["tests_version"] == 2
+    fake_model.replies = [code_reply()]
+    fresh = client.post(f"/api/plans/{approved_plan}/code?fresh=true").json()
+    assert fresh["calls"][0]["reused"] is False and fake_model.replies == []
 
 
 def test_the_model_gets_one_fix_attempt(client, approved_plan, fake_model, isolated_data):
