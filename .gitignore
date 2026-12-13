@@ -223,7 +223,6 @@ __marimo__/
 .streamlit/secrets.toml
 
 
+# generated data
+data
 inspection_results
-
-# Phase 2 database (created automatically)
-data/assistant.db*
