@@ -2,24 +2,30 @@
 
 Progress against the course brief (Phase 1 and Phase 2), so anyone on the team can see what is done and where to pick up. Update it at the end of every step.
 
-**Last updated:** 2026-12-13, after checking the code against the course brief (`GenAI_Fall26_project.pdf`) and adding the gaps it found (marked *brief check*).
+**Last updated:** 2026-12-13, after Step 4 (execution and review, G2).
 
 ## Where to pick up
 
-**Next:** [Step 4 — Execution and review (G2)](#step-4--execution-and-review-next).
+**Next:** [Step 5 — Maintenance (G3)](#step-5--maintenance-g3-next).
 
-Before starting Step 4:
+Before starting Step 5:
 
-1. Run `uv sync` and `uv run pytest`. It should end with **155 passed**.
-2. Step 3 was checked live with `qwen2.5-coder:7b` on an Apple M1 Pro: 5–16 s per generation, and in 5 of 6 runs the code passed the checks first time. The generated files were run by hand with pytest-playwright in a visible browser: 3 of 3 and 1 of 1 tests passed. One run failed on a wrong requirement, which is a real failure and stayed visible. Results: [phase2-step3-code-generation.md §10](phase2-step3-code-generation.md#10-tests).
-3. Read [phase2-step3-code-generation.md §12](phase2-step3-code-generation.md#12-how-step-4-uses-this) for what Step 4 must respect:
-   - run only code with `code.ready`;
-   - check it again on the server before the run;
-   - record the exact code versions in `runs`;
-   - write the page object as `<module>.py` next to the tests;
-   - allow only the target URL's host.
-4. Known gap: after a browser reload the UI can't reopen an earlier inspection, so the Plan and Code tabs need a fresh inspection in that page session. Consider a small "previous inspections" list early in Step 4: it makes reruns much easier to demo.
-5. *Brief check:* decide how far tests can go across pages before you design Step 4 (see "Workflows across pages" under [Rules for the whole project](#rules-for-the-whole-project)). The brief says the evaluation site has "a limited set of pages and workflows".
+1. Run `uv sync` and `uv run pytest`. It should end with **211 passed**.
+2. Step 4 was checked live against the Login Portal, in a throwaway container from the runner image (headless) with `qwen2.5:7b-instruct`:
+   - a run of 3 tests showed 2 passed and 1 real failure, with its screenshot;
+   - three kinds of feedback were tried, and a weakened revision was blocked;
+   - an approved rerun of one test showed the same real failure;
+   - an off-site navigation was blocked.
+
+   Results: [phase2-step4-execution.md §10](phase2-step4-execution.md#10-tests).
+3. Step 5 can reuse Step 4's pieces:
+   - **rerun one test:** `POST /api/plans/{id}/runs` with `cases: ["TC1"]`;
+   - **restore:** the earlier-inspections list and `POST .../restore`;
+   - **checks after a change:** `check_code`. Element properties may now only be used inside `expect(...)` ([§8](phase2-step4-execution.md#8-checks-tightened-live-finding)).
+4. *Brief check:* decide the rescan linkage first (G-3, under Step 5 below). A repaired locator must check against the rescan, not the plan's old inspection.
+5. The visible-browser run (local mode) wasn't recorded yet. Before the demo:
+   - run the runner locally;
+   - on this Windows machine, first run `uv run playwright install chromium`, because the installed Chromium doesn't match the locked Playwright.
 
 How we work on each step: write the plan → get approval → build → document it in `docs/phase2-stepN-*.md` → run the tests and a live check → update this checklist.
 
@@ -30,16 +36,16 @@ How we work on each step: write the plan → get approval → build → document
 - [x] Local/free model only (`qwen2.5-coder:7b` on Ollama) — **done**
 - [x] Model, configuration and resource limits documented — **done** (README, `architecture.md`)
 - [x] Inspection results saved so later steps use what was actually observed — **done** (`data/inspections/`)
-- [x] Browser runs in a separate runner process/container, not the core app — **done** (inspection only so far)
-- [x] Generated code can't reach outside the page under test — **done** (Step 3 checks: allowed imports only, no `exec`/`eval`/`open`/`page.evaluate`/`.route`, URL must be the inspected page). The runner-side limits come in Step 4
+- [x] Browser runs in a separate runner process/container, not the core app — **done** (inspection, and test runs since Step 4: pytest in a subprocess of the runner)
+- [x] Generated code can't reach outside the page under test — **done** (Step 3 checks: allowed imports only, no `exec`/`eval`/`open`/`page.evaluate`/`.route`, URL must be the inspected page). The runner-side limits came in Step 4: network rule, fixed pytest command, limited environment, temporary folder
 - [x] Page content treated as data, not instructions — **done** (`textContent` in the UI, rule in every prompt)
 - [x] Provider token counts used (from Ollama), not estimates — **done**
 - [ ] *Brief check:* missing token counts are labelled. Ollama leaves out `prompt_eval_count` when it reuses a cached prompt, so `prompt_tokens` can be `None`, and the UI then prints "Prompt tokens: null" (`app.js`, `plan.js`, `code.js`). Show "not reported by Ollama" instead, and never show an unlabelled estimate. The brief asks to "clearly label any estimates" (small fix, any step; Step 6 at the latest)
-- [ ] *Brief check:* **workflows across pages.** A plan is tied to one inspection, which is one page: the page object's `URL` must equal that page, and element checks may only use that page's elements. After an action that opens another page (e.g. login → dashboard), only `url_contains`, `title_contains`, `page_text` and `alert_text` can check the new page. Decide whether that is enough for the evaluation site, or whether a plan needs several inspections or page objects (decide before Step 4)
+- [x] *Brief check:* **workflows across pages.** **Decided in Step 4:** one page per plan stays. At run time a flow may move to other pages on the same host (live: the Home link test passed), and URL, title, page-text and alert checks verify them. Revisit with the Step 7 practice site. Original note: A plan is tied to one inspection, which is one page: the page object's `URL` must equal that page, and element checks may only use that page's elements. After an action that opens another page (e.g. login → dashboard), only `url_contains`, `title_contains`, `page_text` and `alert_text` can check the new page. Decide whether that is enough for the evaluation site, or whether a plan needs several inspections or page objects (decide before Step 4)
 - [x] Assistant asks for clarification when the evidence is insufficient — **done** (Step 2: questions in the plan, answered or dismissed before approval)
-- [ ] Explicit approval before running tests (G2) and before applying maintenance changes (G3). *G1, approval of the test plan, is done.*
-- [ ] Runner limited to the approved target URL, with controlled filesystem access and no free host commands (matters once tests run, Step 4)
-- [ ] Model response time shown separately from browser/test time (Step 4/6)
+- [ ] Explicit approval before running tests (G2) and before applying maintenance changes (G3). *G1 is done (Step 2), G2 is done (Step 4); G3 comes in Step 5.*
+- [x] Runner limited to the approved target URL, with controlled filesystem access and no free host commands — **done** (Step 4: navigations to other hosts blocked; a temporary folder per run, deleted after; pytest with fixed arguments, no shell, allowlisted environment, no plugin autoload; the Step 3 checks ban `open`, `exec`, `route` and similar)
+- [x] Model response time shown separately from browser/test time — **done** (Step 4: "Test time (browser)" on each run, "Response time (model)" on each revision; averages come in Step 6)
 - [ ] Reused results distinguished from fresh model calls (Step 6)
 - [ ] Rate limits and resource constraints documented for Phase 2 workloads (Step 8)
 
@@ -74,14 +80,14 @@ Since Phase 1:
 - [x] Tester can review (and edit) the code — **done** (CodeMirror editor with a plain fallback, problems with jump-to-line, locators table, every save checked)
 - [x] Test intent kept: every approved step and expected result in the code with its approved value — **done** (Step 4 reuses this to stop weakened assertions)
 
-**Execution and review (4)** — Step 4
+**Execution and review (4)** — Step 4, **done**
 
-- [ ] Run approved tests in the isolated runner with a visible browser (G2). *Brief check:* the Docker runner is headless (`RUNNER_HEADLESS=true`), so demo the runs in local mode, or document the limit
-- [ ] Show pass/fail, screenshots and failure details
-- [ ] Tester feedback → revised test → approved rerun
-- [ ] *Brief check:* feedback that changes an expected result is a plan change. It goes back through G1 (new plan version → approve → regenerate), not a code-only edit, which the intent check would reject anyway. Only feedback that keeps the intent goes straight to a test revision and rerun
-- [ ] *Brief check:* the runner can run a chosen test (a pytest node id per case, from `tests_by_case`), so Step 5 can "rerun the affected test" alone
-- [ ] Real failures stay visible (no weakened assertions). *The intent check from Step 3 already blocks weakened, reversed or removed assertions.*
+- [x] Run approved tests in the isolated runner with a visible browser (G2) — **done** (Run tab, "Approve and run"; the backend re-checks the exact reviewed versions). Visible in local mode, headless in Docker (documented). *The live check ran headless in Docker; record the visible run with the demo*
+- [x] Show pass/fail, screenshots and failure details — **done** (per test: outcome, time, error, failing line linked to the Code tab, full-page screenshot; network evidence; pytest output)
+- [x] Tester feedback → revised test → approved rerun — **done** (the model revises one function → new checked version with diff → "Approve and rerun TCn")
+- [x] *Brief check:* feedback that changes an expected result is a plan change — **done** (the model can answer `plan_change`; if it revises anyway, the intent check blocks it and the UI offers "Change the plan instead" or restoring the previous version)
+- [x] *Brief check:* the runner can run a chosen test — **done** (`cases` → pytest node ids from `tests_by_case`)
+- [x] Real failures stay visible (no weakened assertions) — **done** (live: three revisions tried to remove or weaken the failing assertion and were blocked; the rerun of the revised test still showed the real failure. Step 4 also closed a gap: element properties may only be used inside `expect(...)`)
 
 **Assisted maintenance (4)** — Step 5
 
@@ -127,8 +133,8 @@ Since Phase 1:
 | 1 | Storage (SQLite plans, versions, runs) and the stage bar | **Done** | [phase2-step1-storage.md](phase2-step1-storage.md) |
 | 2 | Collaborative test design, gate G1 | **Done** | [phase2-step2-test-design.md](phase2-step2-test-design.md) |
 | 3 | POM code generation and review | **Done** | [phase2-step3-code-generation.md](phase2-step3-code-generation.md) |
-| 4 | Execution and review (G2), runner isolation | **Next** | — |
-| 5 | Maintenance: rescan, compare, repairs (G3) | To do | — |
+| 4 | Execution and review (G2), runner isolation | **Done** | [phase2-step4-execution.md](phase2-step4-execution.md) |
+| 5 | Maintenance: rescan, compare, repairs (G3) | **Next** | — |
 | 6 | Versioning UI (history, diff, restore) and timing averages | To do | — |
 | 7 | Rehearse with a two-version practice site | To do | — |
 | 8 | Docs, exports and submission | To do | — |
@@ -137,19 +143,11 @@ Since Phase 1:
 
 Built as planned: page object from the inspection in plain code; the model writes the tests; strict checks; one fix attempt; CodeMirror with a plain fallback; unobserved locators are errors. See [phase2-step3-code-generation.md](phase2-step3-code-generation.md). G2 moved to Step 4 as **Approve and run**.
 
-### Step 4 — Execution and review (next)
+### Step 4 — Execution and review (done)
 
-- **Approve and run (G2):** only when `code.ready`. Check again on the server, then create a `runs` row with the exact `page_object_version` and `tests_version`.
-- Runner endpoint `POST /run`: writes the approved code to a temporary folder (page object as `<module>.py`, tests as `test_<name>.py`), runs `pytest` with pytest-playwright (headed locally), with a timeout.
-- Isolation: Playwright blocks requests to any domain other than the approved target; limited environment variables; no shell access.
-- Per test: pass/fail, error message, screenshot on failure, run time (stored in `runs` / `run_results`).
-- Feedback: the model revises a test into a new code version, the tester sees the diff and approves the rerun. A revision that removes or loosens an assertion is flagged and needs explicit approval.
-- *Brief check:* feedback that changes an expected result goes back to the Plan tab (G1), not to a code revision.
-- *Brief check:* `POST /run` takes an optional list of tests (pytest node ids), so one test can be rerun after a repair.
-- *Brief check:* run headed in local mode for the demo (Docker is headless). Show the test run time apart from the model response time.
-- *Brief check:* decide on workflows across pages first (see [Rules for the whole project](#rules-for-the-whole-project)).
+Built as planned. The runner's own `conftest.py` (not pytest-playwright) gives the `page` fixture, the network rule, screenshots and results. A temporary folder holds each run; pytest runs with fixed arguments. G2 accepts only the newest, re-checked, current code. Revisions replace one function and are checked like any code. The Inspect tab lists earlier inspections. See [phase2-step4-execution.md](phase2-step4-execution.md).
 
-### Step 5 — Maintenance (G3)
+### Step 5 — Maintenance (G3, next)
 
 - **Rescan** makes a new inspection; plain-code matching (id, name, label, text, role, placeholder, tag, position) sorts elements into unchanged, locator changed, missing and new.
 - For each broken locator: propose the best candidate with evidence. If the top two score about the same, mark it **ambiguous** and ask the tester.

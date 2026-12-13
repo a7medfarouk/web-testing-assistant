@@ -420,6 +420,12 @@ def _check_test_rules(tree, po, problems):
                 problems.append(_problem(ERROR, TESTS, node.lineno,
                                          "Tests may use the page object's page only inside expect(...) "
                                          "for url and title checks."))
+            elif (node.attr in po["elements"] or node.attr == "body") and id(node) not in allowed_page:
+                # A locator used directly (po.field.clear(), .press_sequentially(...)) could change the
+                # page right before an assertion and make it pass. Actions go through the methods.
+                problems.append(_problem(ERROR, TESTS, node.lineno,
+                                         f"'{node.attr}' may only be used inside expect(...). Do actions "
+                                         "with the page object's methods, so they match the approved steps."))
 
 
 def _describe(check, element_id, value):
@@ -527,7 +533,8 @@ def summarize(problems):
 
 
 def check_code(page_object, tests, plan, inspection):
-    """Run every check. Returns {"problems", "summary", "locators", "tests_by_case", "ready"}."""
+    """Run every check. Returns {"problems", "summary", "locators", "tests_by_case",
+    "page_object_class", "module", "ready"}."""
     problems = []
     po_tree = _parse(page_object, PAGE_OBJECT, problems)
     po = None
@@ -568,5 +575,7 @@ def check_code(page_object, tests, plan, inspection):
         "summary": summary,
         "locators": po["locators"] if po else [],
         "tests_by_case": by_case,
+        "page_object_class": po["class"] if po else None,
+        "module": module_name(po["class"]) if po else None,
         "ready": summary["errors"] == 0,
     }

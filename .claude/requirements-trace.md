@@ -1,7 +1,7 @@
 # Requirements trace (course brief → code)
 
 Source: `GenAI_Fall26_project.pdf` (4 pages). Checked against the code on 2026-12-13 at
-commit `a0e3b85` (Phase 2 Step 3 done). The requirements are paraphrased here; the PDF is
+commit `a0e3b85` (Phase 2 Step 3 done); updated the same day after Step 4 (execution, G2). The requirements are paraphrased here; the PDF is
 authoritative. **Before planning or closing a step, re-read the rows for that step and
 the "Gaps not on the checklist" section.**
 
@@ -20,12 +20,12 @@ autonomy earn nothing extra.** Expect a code discussion at both submissions.
 |---|---|---|
 | Tester can guide inspection, clarify expected behaviour, edit cases, review code, approve repairs | 🟡 | Inspect (goal + element selection), Plan (questions, editor), Code (editor). Approving repairs is Step 5 |
 | Ask for clarification when the evidence is insufficient | 🟡 | Plan questions + `confirm`-level problems (`plan_design.validate_plan`). Ambiguous repairs come in Step 5 |
-| Explicit approval before running tests (G2) | ❌ | Step 4 |
+| Explicit approval before running tests (G2) | ✅ | Step 4: Run tab "Approve and run"; `POST /api/plans/{id}/runs` accepts only the newest, re-checked, current code versions |
 | Explicit approval before applying maintenance changes (G3) | ❌ | Step 5 |
 | Local/free model only, no paid APIs | ✅ | Ollama `qwen2.5-coder:7b` |
 | Document model, configuration, hardware, practical resource limits | 🟡 | README + `architecture.md` "Resources and limits". Rate limits and Phase 2 workloads are still missing (Step 8) |
 | Keep inspection results so later steps use what was observed | ✅ | `data/inspections/*.json`; plans reference `inspection_id` |
-| Evaluation uses an instructor site **plus a modified version**, with a few pages and workflows | ⚠ | See gap G-1 (multi-page) and G-3 (rescan linkage) |
+| Evaluation uses an instructor site **plus a modified version**, with a few pages and workflows | ⚠ | G-1 decided in Step 4 (one page per plan, same-host navigation allowed at run time). G-3 (rescan linkage) is still open for Step 5 |
 
 ## Phase 1 (submitted)
 
@@ -54,12 +54,12 @@ autonomy earn nothing extra.** Expect a code discussion at both submissions.
 | Verify locators against observed elements before running | ✅ | `code_check.read_page_object` (observed + unique) |
 | Code review | ✅ | `code.js` (CodeMirror, problems, locators table) |
 
-### Execution and review (4) — Step 4 ❌
-| Requirement | Status | Note |
+### Execution and review (4) — Step 4 ✅
+| Requirement | Status | Where |
 |---|---|---|
-| Run approved tests in an **isolated runner** with a **visible browser** | ❌ | Docker runner is headless, so the demo must use local mode (headed). Needs pytest-playwright (not in deps yet) |
-| Show pass/fail, **screenshots**, failure details | ❌ | `runs` / `run_results` tables exist (with a `screenshot` column), but no API or UI yet |
-| Tester feedback → test revision → **approved rerun** | ❌ | See gap G-4 |
+| Run approved tests in an **isolated runner** with a **visible browser** | ✅ | `runner/executor.py` + `run_conftest.py` (own `page` fixture, no pytest-playwright). Visible in local mode; Docker is headless (documented). The live check ran headless; record the visible run with the demo |
+| Show pass/fail, **screenshots**, failure details | ✅ | `frontend/run.js`: outcome, time, error, failing line, full-page screenshot (`data/runs/`), network evidence |
+| Tester feedback → test revision → **approved rerun** | ✅ | `backend/revision.py`, `POST /api/plans/{id}/revise` → new checked tests version + diff → "Approve and rerun TCn" (G-4, G-5 handled) |
 
 ### Assisted maintenance (4) — Step 5 ❌
 | Requirement | Status | Note |
@@ -68,7 +68,7 @@ autonomy earn nothing extra.** Expect a code discussion at both submissions.
 | Flag changes; propose locator repairs **with evidence** | ❌ | |
 | Apply approved repairs (G3) **without changing test intent** | ❌ | Reuse `check_intent`: a repair may only change page-object locators |
 | Ask for clarification on ambiguous matches (clarification is a valid outcome) | ❌ | |
-| Rerun the affected test | ❌ | See gap G-5 |
+| Rerun the affected test | 🟡 | The runner can run one test since Step 4 (`cases`); Step 5 must call it after a repair |
 
 ### Versioning and visibility (2) — Steps 1 and 6
 | Requirement | Status | Note |
@@ -84,9 +84,9 @@ Reproducible setup; docs for architecture, resources and limitations; full demo;
 to explain the assistant code **and** the generated tests.
 
 ### Required demo sequence (Phase 2)
-1. Inspect → 2. review and approve cases ✅ → 3. review code ✅ → 4. approve execution ❌ → 5. inspect
-results ❌ → 6. give feedback ❌ → 7. revise and rerun ❌ → 8. rescan the modified site ❌ → 9. find a
-locator change ❌ → 10. approve a repair ❌ → 11. rerun the affected test ❌.
+1. Inspect → 2. review and approve cases ✅ → 3. review code ✅ → 4. approve execution ✅ → 5. inspect
+results ✅ → 6. give feedback ✅ → 7. revise and rerun ✅ → 8. rescan the modified site ❌ → 9. find a
+locator change ❌ → 10. approve a repair ❌ → 11. rerun the affected test 🟡 (runner ready, Step 5 wires it).
 Also show: **an ambiguous change** where the assistant asks the tester ❌, **a diff between
 versions** 🟡 (API only), **a restore** 🟡 (API only).
 
@@ -102,12 +102,12 @@ end-to-end demo video. `data/` is gitignored, so the plans, code, runs, inspecti
 |---|---|---|
 | Reference only observed elements; check locator uniqueness for actions | ✅ | `validate_plan`, `code_check` |
 | Separate page observations from assumed business rules; confirm expected behaviour | ✅ | `basis`, `downgrade_unfounded_bases`, assumptions must be confirmed |
-| Meaningful assertions; real failures stay visible; never weaken assertions or change intent to get a pass | 🟡 | `check_intent` blocks weakening in code. Step 4 revisions and Step 5 repairs must go through it too |
+| Meaningful assertions; real failures stay visible; never weaken assertions or change intent to get a pass | 🟡 | `check_intent` blocks weakening; Step 4 revisions go through it (live: 3 weakening attempts blocked) and element properties may only be used inside `expect(...)`. Step 5 repairs must go through it too |
 | Show evidence for repairs; ask for guidance when several candidates fit | ❌ | Step 5 |
-| Browser and tests run apart from the core app, in a restricted runner/container with **controlled filesystem access** | 🟡 | The inspection is isolated (runner process, non-root container, no volume). Test execution is Step 4 |
-| **Limit execution to the approved target**; **no unrestricted host commands** | 🟡 | Generated code can't navigate elsewhere (`URL` check, banned `goto`/`route`/`evaluate`). The runner still needs network blocking and fixed pytest arguments (Step 4). `/inspect` accepts any http(s) URL, which is fine for inspection |
+| Browser and tests run apart from the core app, in a restricted runner/container with **controlled filesystem access** | ✅ | Runner process, non-root container, no volume. Tests run in a pytest subprocess in a temporary folder deleted after each run; generated code can't `open` files (Step 3 checks) |
+| **Limit execution to the approved target**; **no unrestricted host commands** | ✅ | The runner's conftest blocks navigations to other hosts (resources from CDNs allowed and listed). Fixed pytest arguments, no shell, allowlisted environment, plugin autoload off. `/inspect` accepts any http(s) URL, which is fine for inspection |
 | Page content is data, not instructions | ✅ | `textContent`; rule in every prompt |
-| Show **model response time apart from browser/test time** | 🟡 | Inspection `scan_seconds` is shown apart; test run time comes in Step 4 |
+| Show **model response time apart from browser/test time** | ✅ | Inspection `scan_seconds`; "Test time (browser)" per run; "Response time (model)" per revision |
 | Use provider token counts; **label any estimates** | 🟡 | See gap G-2 |
 | Document rate limits and resource constraints | ❌ | Step 8 |
 | **Distinguish reused results from fresh calls** | ❌ | Step 6. Needs a definition of "reused" first (e.g. a saved plan or code version shown again without a model call, or a cached inspection) |
@@ -116,6 +116,8 @@ end-to-end demo video. `data/` is gitignored, so the plans, code, runs, inspecti
 
 All eight were added to `docs/checklist.md` on 2026-12-13, marked *brief check*, under
 the step they belong to. Tick them there; update this list only if the analysis changes.
+**After Step 4:** G-1 decided (one page per plan), G-4 and G-5 done, G-6 documented (local
+mode is visible). Open: G-2, G-3 (Step 5), G-7, G-8.
 
 - **G-1 Multi-page workflows (⚠ evaluation risk).** A plan is tied to one inspection,
   meaning one page. `code_check` requires the page object `URL` to equal that page, and

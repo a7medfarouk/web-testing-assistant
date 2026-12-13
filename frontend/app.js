@@ -251,7 +251,9 @@ function renderReport(data) {
 // ---------- stages (Inspect, Plan, ...) ----------
 
 const stageButtons = document.querySelectorAll(".stage[data-stage]");
-const stageViews = { inspect: $("stage-inspect"), plan: $("stage-plan"), code: $("stage-code") };
+const stageViews = {
+  inspect: $("stage-inspect"), plan: $("stage-plan"), code: $("stage-code"), run: $("stage-run"),
+};
 
 function showStage(name) {
   for (const btn of stageButtons) {
@@ -263,6 +265,7 @@ function showStage(name) {
   for (const [key, view] of Object.entries(stageViews)) view.hidden = key !== name;
   if (name === "plan") openPlan(); // in plan.js
   if (name === "code") openCode(); // in code.js
+  if (name === "run") openRun(); // in run.js
 }
 
 for (const btn of stageButtons) {
@@ -405,6 +408,7 @@ form.addEventListener("submit", async (event) => {
     if (!response.ok) throw new Error(data.detail || "Inspection failed");
     renderReport(data);
     statusEl.textContent = "";
+    loadPrevious();
   } catch (err) {
     statusEl.className = "error";
     statusEl.textContent = "Error: " + err.message;
@@ -412,3 +416,52 @@ form.addEventListener("submit", async (event) => {
     button.disabled = false;
   }
 });
+
+// ---------- earlier inspections (reopen one after a reload, to rerun its tests) ----------
+
+async function loadPrevious() {
+  try {
+    const response = await fetch("/api/inspections");
+    if (!response.ok) return;
+    const items = await response.json();
+    $("previous-card").hidden = items.length === 0;
+    $("previous-list").replaceChildren(...items.slice(0, 15).map((item) => {
+      const li = document.createElement("li");
+      const btn = el("button", "previous-item");
+      btn.type = "button";
+      let host = item.url;
+      try { host = new URL(item.url).host + new URL(item.url).pathname; } catch { /* keep the url */ }
+      const when = item.scanned_at ? new Date(item.scanned_at).toLocaleString() : "";
+      btn.append(
+        el("span", "previous-title", item.title || "(untitled page)"),
+        el("span", "muted", `${host} · ${when} · ${item.element_count} elements` +
+          (item.plans ? ` · ${item.plans} plan${item.plans === 1 ? "" : "s"}` : ""))
+      );
+      btn.title = item.url;
+      if (state.data?.inspection_id === item.inspection_id) btn.classList.add("current");
+      btn.addEventListener("click", () => openPrevious(item.inspection_id));
+      li.append(btn);
+      return li;
+    }));
+  } catch { /* the list is a convenience; inspecting still works */ }
+}
+
+async function openPrevious(inspectionId) {
+  statusEl.className = "";
+  statusEl.textContent = "Opening the saved inspection...";
+  try {
+    const response = await fetch(`/api/inspections/${encodeURIComponent(inspectionId)}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Could not open it");
+    urlInput.value = data.url;
+    renderReport(data);
+    statusEl.textContent = "";
+    loadPrevious();
+    await openPlan(); // in plan.js: loads its newest plan, which unlocks Code and Run
+  } catch (err) {
+    statusEl.className = "error";
+    statusEl.textContent = "Error: " + err.message;
+  }
+}
+
+loadPrevious();

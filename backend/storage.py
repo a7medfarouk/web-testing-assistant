@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from backend.config import DATA_DIR
 
 INSPECTIONS_DIR = DATA_DIR / "inspections"
+RUNS_DIR = DATA_DIR / "runs"  # failure screenshots: runs/<run id>/<test name>.png
 MODEL_LOG = DATA_DIR / "model_calls.jsonl"
 
 
@@ -47,6 +48,44 @@ def load_inspection(inspection_id):
 def screenshot_path(inspection_id):
     """Path of the inspection's screenshot, or None if there is none."""
     return _file(inspection_id, "png")
+
+
+def list_inspections():
+    """Saved inspections, newest first: id, url, title, time and element count."""
+    if not INSPECTIONS_DIR.is_dir():
+        return []
+    found = []
+    for path in INSPECTIONS_DIR.glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        found.append({"inspection_id": path.stem, "url": data.get("url"), "title": data.get("title"),
+                      "scanned_at": data.get("scanned_at"),
+                      "element_count": data.get("element_count", len(data.get("elements", [])))})
+    return sorted(found, key=lambda i: (i["scanned_at"] or "", i["inspection_id"]), reverse=True)
+
+
+SCREENSHOT_NAME = re.compile(r"^test_[A-Za-z0-9_]{1,100}\.png$")
+
+
+def save_run_screenshot(run_id, test_name, png_base64):
+    """Save a failure screenshot of one test in a run. Returns its file name."""
+    name = f"{test_name}.png"
+    if not SCREENSHOT_NAME.match(name):
+        raise ValueError(f"Not a valid test name: {test_name!r}")
+    folder = RUNS_DIR / str(int(run_id))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(base64.b64decode(png_base64))
+    return name
+
+
+def run_screenshot_path(run_id, name):
+    """Path of a run's screenshot, or None if the name is unsafe or unknown."""
+    if not SCREENSHOT_NAME.match(name or ""):
+        return None
+    path = RUNS_DIR / str(int(run_id)) / name
+    return path if path.is_file() else None
 
 
 def log_model_call(record):

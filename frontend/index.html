@@ -14,7 +14,7 @@
         <button type="button" class="stage active" data-stage="inspect" aria-current="step">Inspect</button>
         <button type="button" class="stage" data-stage="plan" disabled title="Inspect a page first">Plan</button>
         <button type="button" class="stage" data-stage="code" disabled title="Approve a test plan first">Code</button>
-        <button type="button" class="stage" disabled title="Coming next">Run</button>
+        <button type="button" class="stage" data-stage="run" disabled title="Generate code that passes the checks first">Run</button>
         <button type="button" class="stage" disabled title="Coming next">Maintain</button>
       </nav>
     </div>
@@ -31,6 +31,12 @@
         <button id="inspect-btn" type="submit" class="primary">Inspect page</button>
         <p id="status" role="status"></p>
       </form>
+
+      <section id="previous-card" class="card" hidden>
+        <h2>Earlier inspections</h2>
+        <p class="helper">Open one to continue with its plan, code and runs without scanning again.</p>
+        <ul id="previous-list" class="previous-list"></ul>
+      </section>
 
       <section id="selection-card" class="card" hidden>
         <h2><span class="num">2</span>Ask the model</h2>
@@ -248,8 +254,62 @@
     </section>
   </main>
 
+  <main id="stage-run" hidden>
+    <aside>
+      <section class="card">
+        <h2><span class="num">1</span>Approve and run</h2>
+        <p id="run-what" class="helper"></p>
+        <p id="run-blocked" class="stale" hidden></p>
+        <fieldset id="run-cases" class="run-cases" hidden>
+          <legend>Tests to run</legend>
+          <div id="run-case-list"></div>
+        </fieldset>
+        <button id="run-btn" type="button" class="primary" disabled>Approve and run (G2)</button>
+        <p id="run-status" role="status"></p>
+      </section>
+
+      <section class="card">
+        <h2><span class="num">2</span>Runs</h2>
+        <p id="run-history-empty" class="helper">No runs for this plan yet.</p>
+        <ul id="run-history" class="run-history"></ul>
+      </section>
+    </aside>
+
+    <section class="content">
+      <div id="run-empty" class="card empty">
+        <h2>No run yet</h2>
+        <p class="muted">Review the code in the Code tab, then click <b>Approve and run</b>. The runner runs exactly the approved code versions in its own browser, only against the inspected site, and keeps a screenshot of every failure.</p>
+      </div>
+
+      <div id="run-body" hidden>
+        <div class="card overview run-overview">
+          <div class="page-info">
+            <div id="run-title" class="page-title"></div>
+            <div id="run-meta" class="muted"></div>
+          </div>
+          <div class="stats">
+            <div class="stat"><span id="run-passed" class="num ok">0</span><span class="label">Passed</span></div>
+            <div class="stat"><span id="run-failed" class="num bad">0</span><span class="label">Failed</span></div>
+            <div class="stat"><span id="run-errors" class="num bad">0</span><span class="label">Errors</span></div>
+          </div>
+        </div>
+        <p id="run-message" class="stale" hidden></p>
+        <div id="run-results"></div>
+        <details class="card">
+          <summary>Network during the run</summary>
+          <div id="run-network"></div>
+        </details>
+        <details class="card">
+          <summary>pytest output</summary>
+          <pre id="run-output" class="run-output"></pre>
+        </details>
+      </div>
+    </section>
+  </main>
+
   <script src="app.js"></script>
   <script src="plan.js"></script>
   <script src="code.js"></script>
+  <script src="run.js"></script>
 </body>
 </html>

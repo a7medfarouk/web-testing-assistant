@@ -43,6 +43,13 @@ The backend never touches the target page. It only talks to the runner, the mode
 16. Both files are checked (`backend/code_check.py`). If the tests have errors, the model gets one fix attempt with the error list. Both files are saved as new versions, linked to the plan version they came from.
 17. The tester reviews and edits the code. Each save is a new version, checked again. The code is **ready to run** when there are no errors and it belongs to the currently approved plan. Details: `docs/phase2-step3-code-generation.md`.
 
+### Execution and review (Phase 2, Step 4)
+
+18. On the **Run** screen the tester picks the tests and clicks **Approve and run (G2)** (`POST /api/plans/{id}/runs`, naming the reviewed code versions). The backend refuses unless those are the newest versions, the checks pass again on the server, and the code belongs to the approved plan. It stores the run with the exact versions.
+19. The backend sends the two files, the target URL and the chosen test names to the runner (`POST /run`). The runner writes them into a new temporary folder with its own `conftest.py`, runs pytest in a subprocess (fixed arguments, no shell, limited environment variables, timeout), and deletes the folder. The conftest blocks navigations to other hosts, takes a screenshot of every failure, and records each test's outcome, time, error and failing line.
+20. The backend stores the results and screenshots (`data/runs/`) and the interface shows them, with test time apart from model time.
+21. Feedback on a result goes to the model with the approved case, the test and the failure (`POST /api/plans/{id}/revise`). Only that test function changes; the file is saved as a new version and checked like any code, so a revision can't weaken an approved assertion. If the feedback changes what is expected, the answer is "change the plan" (back to G1). A checked revision is rerun alone after a new G2 approval. Details: `docs/phase2-step4-execution.md`.
+
 ## What the inspection contains
 
 For every interactive element (links, buttons, inputs, selects, textareas, elements with ARIA roles, open shadow DOM):
@@ -60,14 +67,14 @@ The report also has the page title, final URL, HTTP status, browser version, sca
 - The model only receives elements from a saved inspection. Selected ids that do not exist are rejected.
 - The prompt tells the model to use only the given elements, not to invent locators or business rules, and to ask the tester when the goal is unclear.
 - Page content is data. The interface shows it with `textContent` (never as HTML), and the prompt tells the model to treat element text as data, not as instructions.
-- The model output is only shown to the tester. Nothing is executed in Phase 1.
+- The model output is only shown to the tester. Nothing is executed in Phase 1. In Phase 2, only code that passed every check runs, and only after G2.
 - **Generated code (Phase 2):** checked in plain code before it can run, after every generation, save and restore:
   - syntax (`ast.parse`);
   - only allowed imports;
   - no `exec`, `eval`, `open`, `page.evaluate`, `.route`, dunder access and similar;
   - every locator in the page object equals a locator the inspection observed and found unique (narrowing such as `.nth()` is refused);
   - the page object's URL is the inspected page;
-  - tests use only the page object's members, with no `page.*`, locators, try/except or skips;
+  - tests use only the page object's members, with no `page.*`, locators, try/except or skips. Element properties may only be used inside `expect(...)`, so every action is a page object method that is compared with the approved steps;
   - **intent:** one test per approved case, the approved steps in order with their values, and every approved expected result asserted with its approved value. A weakened, reversed or removed assertion is an error, which is how the "don't weaken assertions" rule is enforced.
 - **Test plans (Phase 2):** every plan version, from the model or the tester, is checked in plain code against the saved inspection: element ids must exist and have a unique locator, actions and checks come from fixed lists, each case needs steps and checkable expected results. Every expected result has a `basis` (`observed`, `requirement` or `assumption`). The model's guesses, its open questions and its assumed business rules must be confirmed, answered or dismissed by the tester before approval. Where the model claims a basis it can't have (a "requirement" when none was given, an "observed" alert), the backend turns it into an assumption.
 
@@ -78,7 +85,7 @@ In Phase 1 the tester controls every step: nothing runs unless they click **Insp
 The diagram shows three approval gates for Phase 2:
 
 - **G1 (built in Step 2):** the tester approves a specific version of the test plan before code is generated. Approval is refused while the plan has errors, unanswered questions or unconfirmed assumptions, and any later edit sends the plan back to draft.
-- **G2:** the tester approves before generated tests are run. Step 3 prepares it: code can only be approved for a run when its checks pass and it belongs to the currently approved plan.
+- **G2 (built in Step 4):** the tester approves each run, naming the exact code versions and tests. The backend refuses code that isn't the newest, doesn't pass the checks again, or belongs to an older plan approval. A revised test needs a new G2 approval before it runs.
 - **G3:** the tester approves before any repair to a test is applied.
 
 ## How later phases use the inspection data
@@ -86,7 +93,7 @@ The diagram shows three approval gates for Phase 2:
 Every inspection is saved, so later steps can refer to what was actually observed:
 
 - **Test design and code generation:** test cases refer to element ids from the saved inspection. The generated page object uses their unique, stable locators exactly as observed, and every locator is checked against the inspection before anything runs.
-- **Execution:** the runner will run approved tests in its own process, with the page as the only target.
+- **Execution:** the runner runs approved tests in a pytest subprocess, with the inspected page's host as the only navigation target. A plan covers one inspected page; a flow may move to other pages on the same host, which URL, title, page-text and alert checks can verify.
 - **Maintenance:** a rescan will be compared with the saved inspection to find changed or missing locators and propose repairs, which the tester approves (G3).
 - **Storage:** inspections stay as JSON files. Phase 2 adds SQLite (`backend/db.py`) with four tables: `plans`, `artifact_versions` (every version of the test plan, page object and tests, never overwritten), `runs` and `run_results`. Restoring a version saves it again as the newest version, so history is never lost. See `docs/phase2-step1-storage.md`.
 
@@ -99,11 +106,12 @@ Every inspection is saved, so later steps can refer to what was actually observe
 - **Test design calls (Phase 2):** JSON-schema output, `num_ctx` 8192, one retry on unreadable JSON, at most 6 cases. Measured with `qwen2.5-coder:7b` on the Login Portal (4 elements): about 12–19 s per design or refine call, 650–1,050 prompt tokens, 300–350 output tokens (a 6-case reply took 45 s).
 - **Code generation calls (Phase 2):** same settings, plus at most one fix attempt. Measured with `qwen2.5-coder:7b` on an Apple M1 Pro: 5–16 s per call, 740–970 prompt tokens and 120–330 output tokens for 1–3 cases; a fix attempt adds about 1,350 prompt tokens and 14 s. In 5 of 6 live generations the code passed the checks first time.
 - **Runner:** the scan stops at 300 elements, text and labels are cut at 80 characters, and the runner waits up to 5 s for the page to go idle. The backend waits up to 120 s for the runner.
+- **Test runs (Phase 2):** one run at a time; overall limit 180 s in the runner (`RUNNER_RUN_TIMEOUT_S`), 300 s in the backend (`RUN_TIMEOUT_S`); 10 s per browser action and 5 s per `expect`. Measured on the Login Portal: 3 tests in 10.1 s, one test in 3–8 s, headless in Docker. Revision calls are capped at 800 output tokens; measured 4–6 s with `qwen2.5:7b-instruct`.
 - **Not covered yet:** iframes are not inspected, and the model may ignore part of a very large prompt because of its context size.
 
 ## Run modes
 
-- **Docker:** backend, runner and Ollama in containers. The browser is headless.
+- **Docker:** backend, runner and Ollama in containers. The browser is headless, for inspections and for test runs.
 - **Local:** the runner and backend run on the host with a visible browser window, which the Phase 1 brief asks for. Ollama runs on the host.
 
 See `README.md` for the commands.

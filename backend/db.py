@@ -5,6 +5,7 @@ Phase 2 is stored here. Versions are never overwritten: saving or restoring alwa
 adds a new version, so any two versions can be compared later.
 """
 import difflib
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -95,7 +96,19 @@ def _check(value, allowed, name):
 
 
 # Columns added after Step 1. init_db adds them to databases created before.
-MIGRATIONS = (("plans", "approved_version", "INTEGER"),)
+MIGRATIONS = (
+    ("plans", "approved_version", "INTEGER"),
+    # Step 4: what a run covered and what happened outside the tests.
+    ("runs", "plan_version", "INTEGER"),  # approved plan version the run's code came from
+    ("runs", "selection", "TEXT"),        # JSON list of case ids; NULL = every test
+    ("runs", "headless", "INTEGER"),
+    ("runs", "browser", "TEXT"),
+    ("runs", "message", "TEXT"),          # why a run is an error
+    ("runs", "network", "TEXT"),          # JSON: blocked navigations, other hosts contacted
+    ("runs", "output", "TEXT"),           # end of pytest's output
+    ("run_results", "case_id", "TEXT"),
+    ("run_results", "line", "INTEGER"),   # failing line in the tests file
+)
 
 
 def init_db():
@@ -295,8 +308,11 @@ def diff_versions(plan_id, kind, a, b):
 
 # ---------- runs ----------
 
-def create_run(plan_id, page_object_version, tests_version):
-    """Record an approved run of specific code versions. Returns the run."""
+def create_run(plan_id, page_object_version, tests_version, plan_version=None, selection=None):
+    """Record an approved run (G2) of specific code versions. Returns the run.
+
+    selection: the case ids to run, or None for every test.
+    """
     if get_plan(plan_id) is None:
         raise LookupError("Plan not found.")
     for kind, version in (("page_object", page_object_version), ("tests", tests_version)):
@@ -304,25 +320,56 @@ def create_run(plan_id, page_object_version, tests_version):
             raise LookupError(f"{kind} version {version} not found.")
     with _connect() as conn:
         cur = conn.execute(
-            "INSERT INTO runs (plan_id, page_object_version, tests_version, status, approved_at) "
-            "VALUES (?, ?, ?, 'approved', ?)",
-            (plan_id, page_object_version, tests_version, _now()),
+            "INSERT INTO runs (plan_id, page_object_version, tests_version, plan_version, selection, "
+            "status, approved_at) VALUES (?, ?, ?, ?, ?, 'approved', ?)",
+            (plan_id, page_object_version, tests_version, plan_version,
+             json.dumps(selection) if selection is not None else None, _now()),
         )
         run_id = cur.lastrowid
     return get_run(run_id)
 
 
-def add_run_result(run_id, test_name, outcome, duration_s=None, message=None, screenshot=None):
+def start_run(run_id):
+    """Mark an approved run as running."""
+    with _connect() as conn:
+        conn.execute("UPDATE runs SET status = 'running', started_at = ? WHERE id = ?", (_now(), run_id))
+
+
+def finish_run(run_id, status, duration_s=None, headless=None, browser=None, message=None,
+               network=None, output=None):
+    """Store how a run ended: 'finished' (pytest ran) or 'error' (nothing usable ran)."""
+    _check(status, ("finished", "error"), "status")
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE runs SET status = ?, finished_at = ?, duration_s = ?, headless = ?, browser = ?, "
+            "message = ?, network = ?, output = ? WHERE id = ?",
+            (status, _now(), duration_s, None if headless is None else int(bool(headless)), browser,
+             message, json.dumps(network) if network is not None else None, output, run_id),
+        )
+
+
+def add_run_result(run_id, test_name, outcome, duration_s=None, message=None, screenshot=None,
+                   case_id=None, line=None):
     """Store the result of one test in a run."""
     _check(outcome, OUTCOMES, "outcome")
     if get_run(run_id) is None:
         raise LookupError("Run not found.")
     with _connect() as conn:
         conn.execute(
-            "INSERT INTO run_results (run_id, test_name, outcome, duration_s, message, screenshot) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (run_id, test_name, outcome, duration_s, message, screenshot),
+            "INSERT INTO run_results (run_id, test_name, outcome, duration_s, message, screenshot, "
+            "case_id, line) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, test_name, outcome, duration_s, message, screenshot, case_id, line),
         )
+
+
+def _run_row(row):
+    run = dict(row)
+    for key in ("selection", "network"):
+        if run.get(key):
+            run[key] = json.loads(run[key])
+    if run.get("headless") is not None:
+        run["headless"] = bool(run["headless"])
+    return run
 
 
 def get_run(run_id):
@@ -332,8 +379,28 @@ def get_run(run_id):
         if row is None:
             return None
         results = conn.execute(
-            "SELECT test_name, outcome, duration_s, message, screenshot "
+            "SELECT test_name, case_id, outcome, duration_s, message, line, screenshot "
             "FROM run_results WHERE run_id = ? ORDER BY id",
             (run_id,),
         ).fetchall()
-    return {**dict(row), "results": [dict(r) for r in results]}
+    return {**_run_row(row), "results": [dict(r) for r in results]}
+
+
+def list_runs(plan_id):
+    """A plan's runs, newest first, with outcome counts (no per-test results, no output)."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT r.*, "
+            "  (SELECT COUNT(*) FROM run_results x WHERE x.run_id = r.id AND x.outcome = 'passed') AS passed, "
+            "  (SELECT COUNT(*) FROM run_results x WHERE x.run_id = r.id AND x.outcome = 'failed') AS failed, "
+            "  (SELECT COUNT(*) FROM run_results x WHERE x.run_id = r.id AND x.outcome = 'error') AS errors, "
+            "  (SELECT COUNT(*) FROM run_results x WHERE x.run_id = r.id) AS total "
+            "FROM runs r WHERE r.plan_id = ? ORDER BY r.id DESC",
+            (plan_id,),
+        ).fetchall()
+    runs = []
+    for row in rows:
+        run = _run_row(row)
+        run.pop("output", None)
+        runs.append(run)
+    return runs

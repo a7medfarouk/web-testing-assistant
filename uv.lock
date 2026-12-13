@@ -395,12 +395,8 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "playwright" },
-    { name = "uvicorn" },
-]
-
-[package.dev-dependencies]
-dev = [
     { name = "pytest" },
+    { name = "uvicorn" },
 ]
 
 [package.metadata]
@@ -408,8 +404,6 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.164.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "playwright", specifier = ">=1.65.2" },
+    { name = "pytest", specifier = ">=9.2.0" },
     { name = "uvicorn", specifier = ">=0.54.0" },
 ]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=9.2.0" }]

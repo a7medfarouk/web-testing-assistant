@@ -21,6 +21,7 @@ def isolated_data(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "assistant.db")
     monkeypatch.setattr(storage, "DATA_DIR", tmp_path)
     monkeypatch.setattr(storage, "INSPECTIONS_DIR", tmp_path / "inspections")
+    monkeypatch.setattr(storage, "RUNS_DIR", tmp_path / "runs")
     monkeypatch.setattr(storage, "MODEL_LOG", tmp_path / "model_calls.jsonl")
     db.init_db()
     return tmp_path

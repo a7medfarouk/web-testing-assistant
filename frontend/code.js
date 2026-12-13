@@ -161,6 +161,7 @@ function updateCodeStage(plan, code) {
   const open = plan && ((plan.status === "approved" && plan.approved_version) || code);
   btn.disabled = !open;
   btn.title = open ? "Generate and review the test code" : "Approve a test plan first";
+  updateRunStage(plan, code); // in run.js
 }
 
 // ---------- loading ----------
@@ -241,6 +242,7 @@ async function generateCode() {
     setCodeStatus("Error: " + err.message, true);
   } finally {
     setCodeBusy(false);
+    updateRunStage(codeUI.plan, codeUI.code);
   }
 }
 
@@ -256,6 +258,7 @@ async function saveCode() {
       });
     }
     await loadCode();
+    updateRunStage(codeUI.plan, codeUI.code);
     const s = codeUI.code.summary;
     setCodeStatus(`Saved as a new version. ${s.errors} error(s), ${s.warnings} warning(s).`, s.errors > 0);
     return last;
@@ -342,7 +345,7 @@ function renderCodeChecks() {
     hint.textContent = dirty
       ? "Save your edits to check them."
       : code.ready
-        ? "All checks passed. Running the tests needs your approval (gate G2) in the Run stage, coming in Step 4."
+        ? "All checks passed. Approve the run (gate G2) in the Run tab."
         : "Fix the errors (click one to jump to its line), then save.";
   }
 

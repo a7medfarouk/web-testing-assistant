@@ -137,6 +137,11 @@ def test_page_object_needs_one_class_and_its_helpers():
     ('    login_portal.logout()', "has no member 'logout'"),
     ('    login_portal._on_dialog(None)', "internal to the page object"),
     ('    pytest.skip("later")', "pytest.skip isn't allowed"),
+    # Step 4 live finding: a revision cleared a field right before asserting it.
+    ('    login_portal.home_link.click()', "may only be used inside expect"),
+    ('    login_portal.home_link.press_sequentially("x")', "may only be used inside expect"),
+    ('    field = login_portal.home_link', "may only be used inside expect"),
+    ('    login_portal.body.click()', "may only be used inside expect"),
 ])
 def test_tests_may_only_use_the_page_object(line, text):
     tc2 = TC2.replace("    login_portal.open()", f"    login_portal.open()\n{line}")

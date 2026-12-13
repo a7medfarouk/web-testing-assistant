@@ -365,12 +365,17 @@ def assemble_tests(header, plan, reply):
 
 # ---------- model call with one fix attempt ----------
 
-def _ask(messages, stage):
-    """One model call that must return JSON. One retry if it isn't. Returns (reply, answer, usage)."""
+def _ask(messages, stage, schema=None, options=None):
+    """One model call that must return JSON. One retry if it isn't. Returns (reply, answer, usage).
+
+    schema: the JSON schema of the reply (default: the test file's {"tests": [...]}).
+    options: Ollama options (default MODEL_OPTIONS).
+    """
     total = None
     for attempt in (1, 2):
         progress.stage(stage if attempt == 1 else f"{stage}: asking again, the reply wasn't readable JSON")
-        answer, usage = model_client.chat(messages, format=response_schema(), options=MODEL_OPTIONS)
+        answer, usage = model_client.chat(messages, format=schema or response_schema(),
+                                          options=options or MODEL_OPTIONS)
         if total is None:
             total = dict(usage)
         else:

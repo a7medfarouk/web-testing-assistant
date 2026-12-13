@@ -133,7 +133,10 @@ async function openPlan() {
   try {
     const plans = await api(`/api/plans?inspection_id=${encodeURIComponent(data.inspection_id)}`);
     if (plans.length) await loadPlan(plans[0].id);
-    else renderPlan();
+    else {
+      renderPlan();
+      updateCodeStage(null, null); // a new page has no code yet (code.js)
+    }
   } catch (err) {
     setStatus("Error: " + err.message, true);
     renderPlan();

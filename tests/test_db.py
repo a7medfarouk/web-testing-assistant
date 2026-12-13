@@ -120,7 +120,7 @@ def test_runs_and_results():
     assert [r["test_name"] for r in results] == ["test_login", "test_logout"]
     assert results[0] == {
         "test_name": "test_login", "outcome": "failed", "duration_s": 1.5,
-        "message": "AssertionError", "screenshot": "shot.png",
+        "message": "AssertionError", "screenshot": "shot.png", "case_id": None, "line": None,
     }
     assert db.get_run(999) is None
 
@@ -242,3 +242,47 @@ def test_init_db_upgrades_an_old_versions_table(tmp_path, monkeypatch):
     assert saved["source"] == "generator" and saved["plan_version"] == 1
     with pytest.raises(ValueError):
         db.save_version(1, "tests", "x", source="robot")
+
+
+# ---------- Step 4: runs ----------
+
+def test_a_run_goes_from_approved_to_finished_with_its_details():
+    plan = db.create_plan("insp")
+    db.save_version(plan["id"], "page_object", "po")
+    db.save_version(plan["id"], "tests", "t")
+    run = db.create_run(plan["id"], 1, 1, plan_version=2, selection=["TC1"])
+    assert run["status"] == "approved" and run["selection"] == ["TC1"] and run["plan_version"] == 2
+    db.start_run(run["id"])
+    assert db.get_run(run["id"])["status"] == "running" and db.get_run(run["id"])["started_at"]
+    db.add_run_result(run["id"], "test_tc1_x", "failed", 1.0, "boom", None, case_id="TC1", line=12)
+    db.add_run_result(run["id"], "test_tc2_y", "passed", 0.5, case_id="TC2")
+    db.finish_run(run["id"], "finished", duration_s=2.5, headless=True, browser="chromium 1",
+                  network={"blocked": [], "other_hosts": ["cdn.test"]}, output="out")
+    done = db.get_run(run["id"])
+    assert done["status"] == "finished" and done["headless"] is True and done["finished_at"]
+    assert done["network"]["other_hosts"] == ["cdn.test"] and done["results"][0]["line"] == 12
+    listed = db.list_runs(plan["id"])
+    assert (listed[0]["passed"], listed[0]["failed"], listed[0]["total"]) == (1, 1, 2)
+    assert "output" not in listed[0]
+    with pytest.raises(ValueError):
+        db.finish_run(run["id"], "running")
+
+
+def test_init_db_adds_the_step_4_run_columns(tmp_path, monkeypatch):
+    """A runs table from Step 1 gets the Step 4 columns; old rows stay readable."""
+    path = tmp_path / "old.db"
+    monkeypatch.setattr(db, "DB_PATH", path)
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        CREATE TABLE runs (id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL, page_object_version INTEGER NOT NULL,
+            tests_version INTEGER NOT NULL, status TEXT NOT NULL, approved_at TEXT NOT NULL,
+            started_at TEXT, finished_at TEXT, duration_s REAL);
+        CREATE TABLE run_results (id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL, test_name TEXT NOT NULL,
+            outcome TEXT NOT NULL, duration_s REAL, message TEXT, screenshot TEXT);
+        INSERT INTO runs VALUES (1, 1, 1, 1, 'finished', 'now', NULL, NULL, 1.0);
+        INSERT INTO run_results VALUES (1, 1, 'test_a', 'passed', 0.1, NULL, NULL);
+    """)
+    conn.close()
+    db.init_db()
+    old = db.get_run(1)
+    assert old["selection"] is None and old["network"] is None and old["results"][0]["case_id"] is None

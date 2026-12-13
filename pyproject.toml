@@ -8,10 +8,6 @@ dependencies = [
     "fastapi>=0.164.0",
     "httpx>=0.28.1",
     "playwright>=1.65.2",
+    "pytest>=9.2.0",  # the runner runs the generated tests with it (Step 4)
     "uvicorn>=0.54.0",
-]
-
-[dependency-groups]
-dev = [
-    "pytest>=9.2.0",
 ]
