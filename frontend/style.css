@@ -9,6 +9,8 @@
   --accent-soft: #e8f0fa;
   --soft: #f1f4f8;
   --danger: #b42318;
+  --selected: #6d28d9; /* ticked elements: violet, apart from the blue boxes and the orange hover */
+  --selected-soft: #f1eafe;
 }
 
 * { box-sizing: border-box; }
@@ -236,8 +238,8 @@ th {
 }
 th.check, td.check { width: 36px; padding-right: 0; }
 tbody tr:hover { background: #f8fafc; }
-tbody tr.selected { background: var(--accent-soft); }
-tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+tbody tr.selected { background: var(--selected-soft); }
+tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--selected); }
 
 .tag, td.attrs, code {
   font-family: ui-monospace, Consolas, Menlo, monospace;
@@ -315,8 +317,9 @@ td.state { white-space: nowrap; }
   color: #fff;
   font: 600 10px/14px system-ui, sans-serif;
 }
-.shot-box.selected { border: 2px solid var(--accent); background: rgba(47, 93, 140, 0.22); }
-.shot-box.selected .shot-num { background: var(--accent); }
+.shot-box.selected { border: 2.5px solid var(--selected); background: rgba(109, 40, 217, 0.24); }
+.shot-box.selected .shot-num { background: var(--selected); }
+.shot-box.selected .shot-num::before { content: "\2713 "; }
 .shot-box.hover, .shot-box:hover {
   z-index: 2;
   border: 2px solid #d9480f;
@@ -479,7 +482,8 @@ select.basis-assumption { background: #fff8e6; }
 
 .plan-toolbar { display: flex; align-items: center; gap: 12px; position: sticky; bottom: 12px; }
 .plan-toolbar button.secondary, .plan-toolbar button.primary { width: auto; margin: 0; }
-.plan-toolbar #save-plan { margin-left: auto; }
+.plan-toolbar #discard-plan { margin-left: auto; }
+.chip.ok + button.link { margin-left: 2px; font-size: 0.78rem; }
 
 /* ---------- Code tab (Step 3) ---------- */
 
@@ -581,3 +585,20 @@ select.basis-assumption { background: #fff8e6; }
   tab-size: 4;
 }
 .plain-editor textarea:focus { outline: none; }
+
+/* ---------- model progress (any tab) ---------- */
+
+/* An indeterminate bar under the status line while the model works: Ollama gives no total. */
+.working::after {
+  content: "";
+  display: block;
+  height: 3px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent-soft) 0%, var(--accent) 50%, var(--accent-soft) 100%);
+  background-size: 200% 100%;
+  animation: model-working 1.4s linear infinite;
+}
+.working { cursor: help; }
+@keyframes model-working { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .working::after { animation: none; } }

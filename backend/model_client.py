@@ -3,6 +3,7 @@ from time import perf_counter
 
 import httpx
 
+from backend import progress
 from backend.config import OLLAMA_MODEL, OLLAMA_URL
 
 KEY_ATTRIBUTES = ("id", "name", "type", "placeholder", "aria-label", "href", "role", "data-testid", "required")
@@ -68,27 +69,28 @@ def chat(messages, format=None, options=None, timeout=300):
 
     format: optional JSON schema; Ollama then only returns JSON in that shape.
     options: extra Ollama options (num_ctx, ...). Temperature defaults to 0.2.
+
+    The reply is streamed, so backend.progress can show the tester that the model is
+    working. The answer and usage are the same as without streaming: the token counts
+    come from Ollama's last chunk.
     """
     body = {
         "model": OLLAMA_MODEL,
         "messages": messages,
-        "stream": False,
+        "stream": True,
         "options": {"temperature": 0.2, **(options or {})},
     }
     if format is not None:
         body["format"] = format
     started = perf_counter()
+    progress.call_started()
     try:
-        response = httpx.post(f"{OLLAMA_URL}/api/chat", json=body, timeout=timeout)
+        data, answer = _stream(body, started, timeout)
     except httpx.ConnectError:
         raise ModelError(f"Ollama is not reachable at {OLLAMA_URL}.")
     except httpx.TimeoutException:
         raise ModelError("The model took too long to respond.", 504)
     seconds = perf_counter() - started
-
-    if response.status_code != 200:
-        raise ModelError(f"Ollama error: {response.text}")
-    data = response.json()
 
     usage = {
         "model": OLLAMA_MODEL,
@@ -97,7 +99,36 @@ def chat(messages, format=None, options=None, timeout=300):
         "output_tokens": data.get("eval_count"),
         "response_time_s": round(seconds, 2),
     }
-    return data["message"]["content"], usage
+    return answer, usage
+
+
+def _stream(body, started, timeout):
+    """Read Ollama's streamed reply. Returns (last chunk with the counts, full answer text)."""
+    parts = []
+    with httpx.stream("POST", f"{OLLAMA_URL}/api/chat", json=body,
+                      timeout=httpx.Timeout(timeout, connect=10)) as response:
+        if response.status_code != 200:
+            response.read()
+            raise ModelError(f"Ollama error: {response.text}")
+        for line in response.iter_lines():
+            if not line.strip():
+                continue
+            try:
+                chunk = json.loads(line)
+            except ValueError:
+                raise ModelError("Ollama sent a reply that isn't JSON.")
+            if chunk.get("error"):
+                raise ModelError(f"Ollama error: {chunk['error']}")
+            text = (chunk.get("message") or {}).get("content") or ""
+            if text:
+                parts.append(text)
+                progress.chunk_received(len(parts))
+            if chunk.get("done"):
+                return chunk, "".join(parts)
+            # httpx's timeout is per read, so a reply that keeps coming needs its own limit
+            if perf_counter() - started > timeout:
+                raise ModelError("The model took too long to respond.", 504)
+    raise ModelError("Ollama stopped before the reply was complete.")
 
 
 def ask_model(goal, page, elements):

@@ -34,7 +34,7 @@ uv sync
 uv run playwright install chromium
 uv run uvicorn runner.server:app --port 8001   # NO --reload on Windows
 uv run uvicorn backend.main:app --port 8000
-uv run pytest                                  # expected: 155 passed (as of Step 3)
+uv run pytest                                  # expected: 172 passed (2026-12-13)
 ```
 Docker: `docker compose up --build` (services: ollama, ollama-pull, ollama-warmup,
 runner [headless, shm 1gb], backend [mounts ./data]). Python **3.14**, managed by **uv**.
@@ -70,11 +70,24 @@ Deps: fastapi, httpx, playwright, uvicorn; dev: pytest. No pytest-playwright yet
 ### `backend/model_client.py` — Ollama wrapper
 - `chat(messages, format=None, options=None, timeout=300) -> (text, usage)`;
   `format` = JSON schema for structured output. Usage: `model, model_digest,
-  prompt_tokens, output_tokens, response_time_s` (tokens from Ollama, not estimated).
+  prompt_tokens, output_tokens, response_time_s` (tokens from Ollama's final chunk, not
+  estimated; `prompt_tokens` can be None when Ollama reused a cached prompt).
+- **Streams** (`stream: True`, `_stream()` via `httpx.stream`), reporting chunks to
+  `backend.progress`; has its own overall deadline because httpx timeouts are per read.
+  Test fakes replace `chat` with `(messages, format=None, options=None)`; keep that signature.
 - `ModelError(message, status_code=502)`; timeout → 504. Callers may attach `err.usage`
   so failed calls still get logged.
 - `KEY_ATTRIBUTES` (attributes shown to the model), `compact()`, `ask_model()` (Phase 1
   "summarize selected elements" prompt).
+
+### `backend/progress.py` — live progress of model calls
+Browser sends a random `X-Call-Id` header and polls `GET /api/progress/{id}`. Endpoints
+wrap work in `progress.track(call_id)` (a ContextVar + locked dict, entries kept 300 s
+after done). `stage(text)` names the step (plan_design: "Designing tests"/"Refining the
+plan"; codegen: "Writing the tests"/"Fixing the tests (N errors)"; summarize: "Answering
+your question"); `model_client` calls `call_started()` / `chunk_received(n)`. `get(id)` →
+`{state: waiting|reading_prompt|generating|done, stage, calls, chunks, elapsed_s,
+call_elapsed_s}`. All functions are no-ops without a tracked id.
 
 ### `backend/db.py` — SQLite (plans, versions, runs)
 Tables:
@@ -119,6 +132,10 @@ Plan JSON (stored as text in `artifact_versions.content`, kind `plan`):
   no tester text backing it, or "observed" alert → becomes unconfirmed assumption).
 - `cases_for_refine` strips the model's own unconfirmed guesses before refining (live
   finding: the 7B model copies its old guess over the tester's answer otherwise).
+- `merge_model_reply` sets every `confirmed` in the model's reply to False (only the
+  tester confirms), then `keep_confirmations(plan, base)` restores what the tester had
+  confirmed in `base`: rules matched plan-wide by `_words` set, expected results that are
+  still assumptions by `(check, element_id, _plain(value))`.
 - `is_repeated_question` (Jaccard ≥ 0.6 on content words) dedupes questions.
 - `normalize_plan` / `normalize_case`: coerce to stored shape, keep unknown values so
   validation can flag them, ensure unique case ids.
@@ -167,6 +184,7 @@ locators[...], tests_by_case{case_id: func}, ready}`. Problem = `{level, file
 ### `backend/main.py` — API
 | Method/path | What |
 |---|---|
+| `GET /api/progress/{call_id}` | live model progress (404 until the request starts) |
 | `POST /api/inspect` `{url}` | → runner `/inspect` (timeout 120 s), save, return `{inspection_id, ...result}` |
 | `GET /api/inspections/{id}/screenshot` | PNG |
 | `POST /api/summarize` `{inspection_id, goal, element_ids}` | Phase 1 model call, logged |
@@ -214,16 +232,27 @@ Stale note: the module docstring still shows a `"#login-form"` scope argument; s
 
 Plain scripts loaded in order `app.js` → `plan.js` → `code.js`, sharing globals.
 - `app.js`: Inspect stage. `$`, `el`, `describe`, `state{data, selected}`, `scrollWithin`;
+  shared model-progress helpers `withModelProgress(request(callId), show(text))`,
+  `progressText`, `setWorking(node, on)` (animated `.working` bar; status setters must use
+  `classList.toggle("error")`, not `className =`, or the bar disappears);
   findings table, filter, selection, annotated screenshot (boxes, hover/click sync),
+  testing goal `#goal` (in the "Ask the model" card since 2026-12-13, not the Inspect form:
+  the scan never used it; it feeds /api/summarize and pre-fills an empty `#plan-goal` in
+  `openPlan`, even when Plan was opened first),
   `showStage(name)` for the stage bar (`inspect|plan|code`), "Ask the model".
 - `plan.js`: Plan stage. `api(url, options)` fetch helper, `planUI{inspectionId, plan,
   version, draft, dirty}`, `openPlan/loadPlan/ensurePlan/design(refine)/savePlan/approvePlan`,
-  structured case editor, questions, problems, preview boxes. Duplicates
+  `discardChanges` (back to newest saved version), Confirm/Undo on assumptions,
+  structured case editor, questions, problems, preview boxes. `api()` merges
+  `options.headers` over the JSON content type. Duplicates
   ACTIONS/CHECKS/BASES from `plan_design.py` — **keep both in sync**.
 - `code.js`: Code stage. `codeUI{planId, plan, code, files, text, active, module, calls}`;
   CodeMirror 5.65.18 from cdnjs with `plainEditor` fallback; `generateCode/saveCode`,
   checks list with jump-to-line, locators table, usage.
 - Known gap: after a browser reload the UI can't reopen an earlier inspection.
+
+Colours: unticked element boxes blue (`--accent`), ticked violet (`--selected`, with ✓),
+hover orange (#d9480f), "ok/confirmed" green.
 
 ## 8. Tests (`tests/`)
 
@@ -234,7 +263,15 @@ Plain scripts loaded in order `app.js` → `plan.js` → `code.js`, sharing glob
   `reply(...)` helpers for Step 3 tests.
 - `test_api.py` (FastAPI TestClient; runner faked with `FakeResponse`, model via
   `fake_model` fixture monkeypatching chat), `test_db.py`, `test_plan_design.py`,
-  `test_codegen.py` (`fake_chat`), `test_code_check.py`.
+  `test_codegen.py` (`fake_chat`), `test_code_check.py`, `test_progress.py` (registry,
+  streamed `chat` with a fake `httpx.stream`, progress API).
+- `uv run` fails on this Windows machine because `.venv` is a Linux venv (from WSL/Docker)
+  it can't delete. Don't delete it; run tests with
+  `UV_PROJECT_ENVIRONMENT=<scratchpad>/venv uv run --frozen pytest`.
+- The user's own instance often runs on :8000 (WSL/Docker) with `OLLAMA_MODEL=qwen2.5:7b-instruct`
+  (`.env`); host Ollama has `qwen2.5:7b-instruct` and `qwen2.5:3b`, not `qwen2.5-coder:7b`.
+  For live checks use other ports and a scratch `DATA_DIR`. The local Playwright Chromium
+  (build 1248) doesn't match the locked Playwright, so a real runner needs `playwright install`.
 - No live browser or Ollama in tests.
 
 ## 9. Conventions observed

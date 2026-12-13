@@ -6,12 +6,12 @@ Then open http://localhost:8000
 import json
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend import codegen, db, plan_design
+from backend import codegen, db, plan_design, progress
 from backend.code_check import check_code
 from backend.config import FRONTEND_DIR, OLLAMA_MODEL, RUNNER_URL
 from backend.model_client import ModelError, ask_model
@@ -84,9 +84,23 @@ def screenshot(inspection_id: str):
     return FileResponse(path, media_type="image/png")
 
 
+@app.get("/api/progress/{call_id}")
+def model_progress(call_id: str):
+    """Live progress of the model call the browser tagged with this id (X-Call-Id header)."""
+    found = progress.get(call_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No model call with this id (yet).")
+    return found
+
+
 @app.post("/api/summarize")
-def summarize(req: SummarizeRequest):
+def summarize(req: SummarizeRequest, x_call_id: str | None = Header(default=None)):
     """Ask the model about the selected elements of a saved inspection."""
+    with progress.track(x_call_id):
+        return _summarize(req)
+
+
+def _summarize(req):
     inspection = load_inspection(req.inspection_id)
     if inspection is None:
         raise HTTPException(status_code=404, detail="Inspection not found.")
@@ -97,6 +111,7 @@ def summarize(req: SummarizeRequest):
         if not elements:
             raise HTTPException(status_code=400, detail="None of the selected elements exist.")
 
+    progress.stage("Answering your question")
     try:
         answer, usage = ask_model(req.goal, inspection, elements)
     except ModelError as err:
@@ -238,12 +253,17 @@ def save_version(plan_id: int, req: VersionRequest):
 
 
 @app.post("/api/plans/{plan_id}/generate")
-def generate_plan(plan_id: int, req: GenerateRequest):
+def generate_plan(plan_id: int, req: GenerateRequest, x_call_id: str | None = Header(default=None)):
     """Ask the model to design test cases, or to refine the tester's current plan.
 
     The result is always saved as a new plan version (source 'model') with its problems,
     even if it has errors, so the history shows exactly what the model suggested.
     """
+    with progress.track(x_call_id):
+        return _generate_plan(plan_id, req)
+
+
+def _generate_plan(plan_id, req):
     plan = _plan_or_404(plan_id)
     inspection = load_inspection(plan["inspection_id"])
     if inspection is None:
@@ -296,13 +316,18 @@ def approve_plan(plan_id: int, req: ApproveRequest):
 
 
 @app.post("/api/plans/{plan_id}/code")
-def generate_code(plan_id: int):
+def generate_code(plan_id: int, x_call_id: str | None = Header(default=None)):
     """Step 3: generate the page object (plain code) and the tests (model) from the approved plan.
 
     Only the newest plan version, once approved, can be turned into code. If the model's
     tests fail the checks, the model gets one attempt to fix them. Both files are saved as
     new versions either way, so the history shows exactly what was generated.
     """
+    with progress.track(x_call_id):
+        return _generate_code(plan_id)
+
+
+def _generate_code(plan_id):
     plan = _plan_or_404(plan_id)
     if plan["status"] != "approved" or plan["approved_version"] is None:
         raise HTTPException(status_code=409, detail="Approve the test plan before generating code.")

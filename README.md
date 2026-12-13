@@ -80,6 +80,8 @@ Copy `.env.example` to `.env` to override the defaults.
 
 No API keys are used. The model runs locally.
 
+While the model works, each screen shows its progress: the stage (e.g. "Fixing the tests"), the elapsed time and an approximate count of tokens streamed so far. The exact token counts from Ollama are shown when the call ends.
+
 ## What the inspection returns
 
 For each interactive element (links, buttons, inputs, selects, textareas, ARIA widgets, open shadow DOM):
@@ -96,7 +98,7 @@ After an inspection, open **Plan** in the stage bar:
 
 1. Check the goal and add any requirements you know (e.g. "a wrong password shows an alert saying validation failed").
 2. **Design tests**: the local model suggests up to 6 cases using only the inspected elements, and asks questions where the expected behaviour isn't clear.
-3. Answer or dismiss the questions, edit the cases, and **Confirm** the model's assumptions (yellow). Use **Refine plan** to send your answers and edits back to the model, or **Save changes** to keep your edits.
+3. Answer or dismiss the questions, edit the cases, and **Confirm** the model's assumptions (yellow); **Undo** takes a confirmation back. Use **Refine plan** to send your answers and edits back to the model (what you confirmed stays confirmed), **Save changes** to keep your edits, or **Discard changes** to go back to the last saved version.
 4. **Approve plan (G1)** once nothing is red or yellow. Every save is a new version, and editing an approved plan makes a new draft.
 
 Details: [`docs/phase2-step2-test-design.md`](docs/phase2-step2-test-design.md).
