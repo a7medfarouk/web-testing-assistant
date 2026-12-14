@@ -57,17 +57,61 @@
           <span id="dash-kpi-repairs" class="dash-kpi-num">0</span>
           <span class="dash-kpi-label">Locator repairs</span>
         </div>
+        <!-- model usage, all time (fresh calls only; reused answers counted apart) -->
+        <div class="card dash-kpi">
+          <span id="dash-kpi-spent" class="dash-kpi-num">—</span>
+          <span class="dash-kpi-label" title="Prompt and output tokens of every fresh model call">Tokens spent</span>
+        </div>
+        <div class="card dash-kpi">
+          <span id="dash-kpi-calls" class="dash-kpi-num">—</span>
+          <span class="dash-kpi-label">Model calls</span>
+        </div>
+        <div class="card dash-kpi">
+          <span id="dash-kpi-response" class="dash-kpi-num">—</span>
+          <span class="dash-kpi-label">Avg model response</span>
+        </div>
+        <div class="card dash-kpi">
+          <span id="dash-kpi-tokens" class="dash-kpi-num">—</span>
+          <span class="dash-kpi-label">Avg tokens in / out</span>
+        </div>
       </div>
 
       <form id="dash-inspect-form" class="card dash-inspect-card">
-        <label for="dash-url">Inspect a new page</label>
+        <span id="dash-case-no" class="case-tape" aria-hidden="true" hidden></span>
+        <label for="dash-url" class="dash-inspect-title">Open a new case</label>
+        <p id="dash-inspect-hint" class="dash-inspect-hint">Drop in a URL. El Mokhber scans the page, finds everything you can click or type into, and checks how to find each one again.</p>
         <div class="dash-inspect-row">
-          <input id="dash-url" type="url" placeholder="https://example.com/login" required>
+          <input id="dash-url" type="url" placeholder="https://example.com/login" aria-describedby="dash-inspect-hint" required>
           <button id="dash-inspect-btn" type="submit" class="primary">+ Inspect page</button>
         </div>
         <p id="dash-status" role="status"></p>
       </form>
     </section>
+
+    <details id="dash-charts" class="card dash-charts" hidden>
+      <summary>
+        <span class="dash-charts-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 22 22"><rect x="3" y="11" width="4" height="8" rx="1" class="bar-in"/><rect x="9" y="5" width="4" height="14" rx="1" class="bar-out"/><rect x="15" y="8" width="4" height="11" rx="1" class="bar-in"/></svg>
+        </span>
+        <span class="dash-charts-title">Token usage <span class="muted">Charts: tokens by step, and output tokens vs response time</span></span>
+        <span class="dash-charts-toggle"><span class="when-closed">Show charts</span><span class="when-open">Hide charts</span></span>
+      </summary>
+      <div class="dash-chart-grid">
+        <figure class="dash-chart">
+          <figcaption><strong>Tokens by step</strong><span class="muted">All fresh model calls. Hover a bar for its numbers.</span></figcaption>
+          <div class="chart-legend">
+            <span><i class="chart-swatch in"></i>Prompt (in)</span>
+            <span><i class="chart-swatch out"></i>Output (out)</span>
+          </div>
+          <div id="chart-steps"></div>
+        </figure>
+        <figure class="dash-chart">
+          <figcaption><strong>Output tokens vs response time</strong><span class="muted">Each dot is one call. The model writes one token at a time, so longer answers take longer.</span></figcaption>
+          <div id="chart-speed"></div>
+        </figure>
+      </div>
+      <div id="chart-tip" class="chart-tip" role="status" hidden></div>
+    </details>
 
     <section class="dash-toolbar">
       <input id="dash-search" type="search" placeholder="Filter by title, URL or goal...">

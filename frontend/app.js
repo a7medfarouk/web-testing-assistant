@@ -483,6 +483,7 @@ function statsRow(label, s) {
   return tr;
 }
 
+// The usage dialog is about the open page only; all-time usage is in the dashboard's KPI cards.
 function renderUsageDialog() {
   const r = usageState.report;
   if (!r) return;
@@ -490,7 +491,7 @@ function renderUsageDialog() {
   const head = el("tr");
   for (const h of ["", "Fresh calls", "Avg response", "Total", "Avg prompt tok.", "Avg output tok.",
     "Tokens not reported", "Errors", "Reused"]) head.append(el("th", "", h));
-  table.append(head, statsRow("This page", r.page), statsRow("This session", r.session), statsRow("All time", r.all));
+  table.append(head, statsRow("This page", r.page));
   const parts = [
     el("p", "helper", "Averages count fresh model calls only. A reused answer (an identical request answered "
       + "from the cache) took no model time, so it is counted apart, with the model time it saved. "
@@ -530,8 +531,7 @@ function renderUsageDialog() {
     wrap.append(calls);
     parts.push(el("h3", "", `Model calls for this page (${r.calls.length})`), wrap);
   }
-  parts.push(el("p", "muted", `Session ${r.session_id} (since the backend started). Cache: ${r.cache.entries} `
-    + `stored answer${r.cache.entries === 1 ? "" : "s"}, reused ${r.cache.hits} time${r.cache.hits === 1 ? "" : "s"}.`));
+  parts.push(el("p", "muted", "All-time model usage is on the dashboard."));
   $("usage-body").replaceChildren(...parts);
 }
 

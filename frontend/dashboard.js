@@ -159,6 +159,8 @@ function renderDashPagination(data) {
 function renderDashboard(data) {
   const s = data.summary;
   $("dash-kpi-pages").textContent = String(s.pages_tested);
+  $("dash-case-no").textContent = `Case Nº ${String(s.pages_tested + 1).padStart(3, "0")}`; // the next page's number
+  $("dash-case-no").hidden = false;
   if (!$("stage-dashboard").hidden) {
     setCaseStamp(`Case files · ${s.pages_tested} page${s.pages_tested === 1 ? "" : "s"}`); // in app.js
   }
@@ -189,7 +191,212 @@ function renderDashboard(data) {
   renderDashPagination(data);
 }
 
+// All-time model usage in the KPI cards and the token charts. Fresh calls only (reused answers apart).
+async function loadDashboardUsage() {
+  try {
+    const response = await fetch("/api/usage?points=true");
+    if (!response.ok) return;
+    const r = await response.json();
+    const all = r.all;
+    const spent = (all.total_prompt_tokens ?? NaN) + (all.total_output_tokens ?? NaN);
+    $("dash-kpi-spent").textContent = Number.isFinite(spent) ? shortNumber(spent) : "—";
+    $("dash-kpi-spent").title = Number.isFinite(spent) ? `${spent.toLocaleString("en-US")} tokens` : "";
+    $("dash-kpi-calls").textContent = String(all.calls);
+    $("dash-kpi-response").textContent = all.avg_response_time_s == null ? "—" : `${all.avg_response_time_s}s`;
+    $("dash-kpi-tokens").textContent = all.avg_prompt_tokens == null ? "—"
+      : `${all.avg_prompt_tokens} / ${all.avg_output_tokens ?? "—"}`;
+    chartState.report = r;
+    drawTokenCharts();
+  } catch {
+    /* ignore transient load errors */
+  }
+}
+
+// ---------- token charts (plain SVG; colours come from --chart-in / --chart-out in style.css) ----------
+
+const STEP_NAMES = { summarize: "Summarize", plan_design: "Plan design", plan_refine: "Plan refine",
+  code_generate: "Code generation", code_fix: "Code fix", run_revise: "Run revision" };
+const chartState = { report: null, timer: null };
+
+function svgNode(tag, attrs = {}) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  return node;
+}
+
+// 950, 14.3K, 1.2M: the KPI card shows the size, not the exact count (that is in its tooltip).
+function shortNumber(n) {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}K`;
+  return String(n);
+}
+
+function compactNumber(n) {
+  return n >= 10000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}K` : n.toLocaleString("en-US");
+}
+
+// A clean axis: about `ticks` steps of 1, 2 or 5 times a power of ten, covering `value`.
+function niceScale(value, ticks = 4) {
+  if (!(value > 0)) return { max: 1, step: 1 };
+  const raw = value / ticks;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+  return { max: step * Math.ceil(value / step), step };
+}
+
+// rows: [value, label, swatch class or null]; the value leads, the label follows.
+function showChartTip(anchor, title, rows) {
+  const tip = $("chart-tip");
+  const nodes = [el("div", "chart-tip-title", title)];
+  for (const [value, label, swatch] of rows) {
+    const row = el("div", "chart-tip-row");
+    if (swatch) row.append(el("i", `chart-swatch ${swatch}`));
+    row.append(el("strong", "", value), el("span", "muted", ` ${label}`));
+    nodes.push(row);
+  }
+  tip.replaceChildren(...nodes);
+  tip.hidden = false;
+  const box = $("dash-charts").getBoundingClientRect();
+  const x = anchor.x - box.left + 14;
+  const y = anchor.y - box.top + 14;
+  tip.style.left = `${Math.min(x, box.width - tip.offsetWidth - 8)}px`;
+  tip.style.top = `${y}px`;
+}
+
+function hideChartTip() {
+  $("chart-tip").hidden = true;
+}
+
+// A bar with its data end (right) rounded and its baseline end square.
+function barPath(x, y, w, h, rounded) {
+  const r = rounded ? Math.min(4, w, h / 2) : 0;
+  return `M${x},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h - r} `
+    + `Q${x + w},${y + h} ${x + w - r},${y + h} H${x} Z`;
+}
+
+function drawStepsChart(byPurpose) {
+  const box = $("chart-steps");
+  const steps = Object.entries(byPurpose || {})
+    .map(([purpose, s]) => ({ name: STEP_NAMES[purpose] || purpose, s,
+      in: s.total_prompt_tokens || 0, out: s.total_output_tokens || 0 }))
+    .filter((d) => d.in + d.out > 0)
+    .sort((a, b) => (b.in + b.out) - (a.in + a.out));
+  const width = box.clientWidth;
+  const labelW = 112, endW = 48, rowH = 32, barH = 18, axisH = 22;
+  const plotW = Math.max(60, width - labelW - endW);
+  const height = steps.length * rowH + axisH;
+  const scale = niceScale(Math.max(...steps.map((d) => d.in + d.out), 1));
+  const x = (v) => labelW + (v / scale.max) * plotW;
+  const svg = svgNode("svg", { width, height, class: "chart-svg", role: "group", "aria-label": "Tokens by step" });
+
+  for (let v = 0; v <= scale.max; v += scale.step) {
+    svg.append(svgNode("line", { x1: x(v), x2: x(v), y1: 0, y2: height - axisH, class: "chart-grid" }));
+    const tick = svgNode("text", { x: x(v), y: height - 6, class: "chart-tick", "text-anchor": "middle" });
+    tick.textContent = compactNumber(v);
+    svg.append(tick);
+  }
+  steps.forEach((d, i) => {
+    const y = i * rowH + (rowH - barH) / 2;
+    const row = svgNode("g", { class: "chart-row", tabindex: 0,
+      "aria-label": `${d.name}: ${d.in + d.out} tokens, ${d.in} in and ${d.out} out, over ${d.s.calls} calls` });
+    row.append(svgNode("rect", { x: 0, y: i * rowH, width, height: rowH, class: "chart-hit" }));
+    const name = svgNode("text", { x: labelW - 10, y: y + barH / 2 + 4, class: "chart-label", "text-anchor": "end" });
+    name.textContent = d.name;
+    row.append(name);
+    const inW = x(d.in) - labelW, outW = x(d.in + d.out) - x(d.in);
+    if (inW > 0) row.append(svgNode("path", { d: barPath(labelW, y, Math.max(0, inW - (outW > 0 ? 1 : 0)), barH, outW <= 0), class: "bar-in" }));
+    if (outW > 0) row.append(svgNode("path", { d: barPath(x(d.in) + (inW > 0 ? 1 : 0), y, Math.max(1, outW - (inW > 0 ? 1 : 0)), barH, true), class: "bar-out" }));
+    const end = svgNode("text", { x: x(d.in + d.out) + 6, y: y + barH / 2 + 4, class: "chart-value" });
+    end.textContent = compactNumber(d.in + d.out);
+    row.append(end);
+    const tipRows = [[d.in.toLocaleString("en-US"), "prompt tokens", "in"], [d.out.toLocaleString("en-US"), "output tokens", "out"],
+      [String(d.s.calls), `fresh call${d.s.calls === 1 ? "" : "s"}, ${d.s.avg_prompt_tokens ?? "—"} / ${d.s.avg_output_tokens ?? "—"} avg per call`, null]];
+    row.addEventListener("pointermove", (e) => showChartTip({ x: e.clientX, y: e.clientY }, d.name, tipRows));
+    row.addEventListener("focus", () => { const b = row.getBoundingClientRect(); showChartTip({ x: b.left + labelW, y: b.top + rowH / 2 }, d.name, tipRows); });
+    row.addEventListener("pointerleave", hideChartTip);
+    row.addEventListener("blur", hideChartTip);
+    svg.append(row);
+  });
+  box.replaceChildren(svg);
+}
+
+function drawSpeedChart(points) {
+  const box = $("chart-speed");
+  const width = box.clientWidth, height = 220;
+  const m = { left: 40, right: 12, top: 18, bottom: 34 };
+  const xs = niceScale(Math.max(...points.map((p) => p.output_tokens), 1));
+  const ys = niceScale(Math.max(...points.map((p) => p.response_time_s), 1));
+  const x = (v) => m.left + (v / xs.max) * (width - m.left - m.right);
+  const y = (v) => height - m.bottom - (v / ys.max) * (height - m.top - m.bottom);
+  const svg = svgNode("svg", { width, height, class: "chart-svg", role: "img",
+    "aria-label": `Output tokens against response time for ${points.length} model calls` });
+
+  for (let v = 0; v <= ys.max; v += ys.step) {
+    svg.append(svgNode("line", { x1: m.left, x2: width - m.right, y1: y(v), y2: y(v), class: "chart-grid" }));
+    const tick = svgNode("text", { x: m.left - 6, y: y(v) + 4, class: "chart-tick", "text-anchor": "end" });
+    tick.textContent = `${v}s`;
+    svg.append(tick);
+  }
+  for (let v = 0; v <= xs.max; v += xs.step) {
+    const tick = svgNode("text", { x: x(v), y: height - m.bottom + 16, class: "chart-tick", "text-anchor": "middle" });
+    tick.textContent = compactNumber(v);
+    svg.append(tick);
+  }
+  const title = svgNode("text", { x: width - m.right, y: height - 4, class: "chart-tick", "text-anchor": "end" });
+  title.textContent = "output tokens";
+  svg.append(title);
+
+  const dots = points.map((p) => {
+    const dot = svgNode("circle", { cx: x(p.output_tokens), cy: y(p.response_time_s), r: 4, class: "chart-dot" });
+    svg.append(dot);
+    return { p, dot, cx: x(p.output_tokens), cy: y(p.response_time_s) };
+  });
+  let active = null;
+  svg.addEventListener("pointermove", (e) => {
+    const b = svg.getBoundingClientRect();
+    const px = e.clientX - b.left, py = e.clientY - b.top;
+    let best = null, bestD = 24 * 24; // the nearest dot within 24px
+    for (const d of dots) {
+      const dist = (d.cx - px) ** 2 + (d.cy - py) ** 2;
+      if (dist < bestD) { best = d; bestD = dist; }
+    }
+    if (active && active !== best) active.dot.setAttribute("r", 4);
+    active = best;
+    if (!best) { hideChartTip(); return; }
+    best.dot.setAttribute("r", 6);
+    showChartTip({ x: b.left + best.cx, y: b.top + best.cy }, STEP_NAMES[best.p.purpose] || best.p.purpose || "Model call", [
+      [`${best.p.response_time_s}s`, "response time", null],
+      [best.p.output_tokens.toLocaleString("en-US"), "output tokens", "out"],
+      [best.p.time ? String(best.p.time).slice(0, 16).replace("T", " ") : "—", "UTC", null]]);
+  });
+  svg.addEventListener("pointerleave", () => { if (active) active.dot.setAttribute("r", 4); active = null; hideChartTip(); });
+  box.replaceChildren(svg);
+}
+
+function drawTokenCharts() {
+  const r = chartState.report;
+  const points = (r && r.points) || [];
+  $("dash-charts").hidden = points.length === 0;
+  if (!points.length || !$("dash-charts").open) return; // drawn when opened: a closed section has no width
+  hideChartTip();
+  drawStepsChart(r.all.by_purpose);
+  drawSpeedChart(points);
+}
+
+// The charts start folded so the page list stays in view; opening the section draws them.
+$("dash-charts").addEventListener("toggle", () => {
+  if ($("dash-charts").open) drawTokenCharts();
+  else hideChartTip();
+});
+
+window.addEventListener("resize", () => {
+  clearTimeout(chartState.timer);
+  chartState.timer = setTimeout(() => { if (!$("stage-dashboard").hidden) drawTokenCharts(); }, 150);
+});
+
 async function loadDashboard() {
+  loadDashboardUsage();
   const params = new URLSearchParams({
     page: String(dashState.page),
     page_size: String(dashState.pageSize),

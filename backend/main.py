@@ -297,12 +297,13 @@ def screenshot(inspection_id: str):
 
 
 @app.get("/api/usage")
-def model_usage(inspection_id: str | None = None):
+def model_usage(inspection_id: str | None = None, points: bool = False):
     """Step 6: average model response time for the page and for this session, browser time
-    apart, and every model call for the page (fresh or reused)."""
+    apart, and every model call for the page (fresh or reused). points=true adds every fresh
+    call's tokens and time, for the dashboard's token charts."""
     if inspection_id is not None and load_inspection(inspection_id) is None:
         raise HTTPException(status_code=404, detail="Inspection not found.")
-    return usage.report(inspection_id)
+    return usage.report(inspection_id, points=points)
 
 
 @app.get("/api/progress/{call_id}")

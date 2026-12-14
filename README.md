@@ -160,7 +160,7 @@ Details: [`docs/phase2-step5-maintenance.md`](docs/phase2-step5-maintenance.md).
 - The diff is coloured, with line numbers. For plan versions, a summary says what changes for the tests, and marks what removes or loosens a check.
 - **Restore** saves an older version again as the newest one; nothing is deleted. A restored plan is a draft that needs your approval (G1). Restored code is checked before it can run.
 
-**Usage bar** (under the stage buttons, on every tab): the average model response time for this page and for this session (since the backend started), apart from browser time (scans and tests). Click it for every model call on the page, with its tokens and time.
+**Usage bar** (under the stage buttons, on every tab): the average model response time for this page and for this session (since the backend started), apart from browser time (scans and tests). Click it for every model call on the page, with its tokens and time. The dashboard's KPI cards show all-time model usage (tokens spent, calls, average response time, average tokens in and out), and its **Token usage** charts show the tokens each step used and how response time grows with output tokens.
 
 **Every usage line says what it was:**
 - **FRESH:** the model was called;

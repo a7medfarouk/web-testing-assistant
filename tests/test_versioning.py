@@ -167,7 +167,10 @@ def test_stats_count_fresh_calls_and_reused_apart():
     assert s["avg_response_time_s"] == round((10 + 4 + 6) / 3, 2)
     assert s["total_response_time_s"] == 20.0 and s["saved_time_s"] == 10.0
     assert s["tokens_not_reported"] == 1 and s["avg_prompt_tokens"] == 100
-    assert s["by_purpose"]["plan_design"] == {"calls": 1, "reused": 1, "avg_response_time_s": 10.0}
+    assert s["total_prompt_tokens"] == 200 and s["total_output_tokens"] == 30  # the unreported call adds none
+    assert s["by_purpose"]["plan_design"] == {
+        "calls": 1, "reused": 1, "avg_response_time_s": 10.0, "avg_prompt_tokens": 100,
+        "avg_output_tokens": 10, "total_prompt_tokens": 100, "total_output_tokens": 10}
 
 
 def test_stats_of_nothing():
@@ -194,6 +197,10 @@ def test_report_splits_page_session_and_all(client, inspection_id, plan_id, isol
     assert r["session_id"] == storage.SESSION_ID
 
     assert client.get("/api/usage").json()["page"] is None
+    assert "points" not in client.get("/api/usage").json()
+    points = client.get("/api/usage", params={"points": "true"}).json()["points"]
+    assert [p["response_time_s"] for p in points] == [8.0, 4.0, 2.0]  # the broken record has no time
+    assert set(points[0]) == {"time", "purpose", "prompt_tokens", "output_tokens", "response_time_s"}
     assert client.get("/api/usage", params={"inspection_id": "nope"}).status_code == 404
 
 

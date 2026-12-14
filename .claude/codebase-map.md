@@ -237,7 +237,7 @@ locators[...], tests_by_case{case_id: func}, ready}`. Problem = `{level, file
 | Method/path | What |
 |---|---|
 | `GET /api/progress/{call_id}` | live model progress (404 until the request starts) |
-| `GET /api/usage?inspection_id=` | Step 6: `usage.report`: `page`, `session`, `all` stats, `browser` time, the page's `calls`, `cache` |
+| `GET /api/usage?inspection_id=&points=` | Step 6: `usage.report`: `page`, `session`, `all` stats, `browser` time, the page's `calls`, `cache`; `points=true` adds `points` (every fresh, error-free call's time, purpose, tokens and response time) for the dashboard's token charts |
 | `POST /api/inspect` `{url}` | → runner `/inspect` (timeout 120 s), save, return `{inspection_id, ...result}` |
 | `GET /api/inspections/{id}/screenshot` | PNG |
 | `POST /api/summarize` `{inspection_id, goal, element_ids}` | Phase 1 model call, logged |
@@ -286,7 +286,7 @@ run output shows it, requirement only if the feedback says it).
 
 ### `backend/usage.py` — Step 6: usage and timing
 `read_log()` (skips unreadable lines; purpose None → `summarize`), `stats(records)` (fresh
-calls only for averages; `reused`, `saved_time_s`, `tokens_not_reported`, `by_purpose`),
+calls only for averages; `reused`, `saved_time_s`, `tokens_not_reported`, `total_prompt_tokens`/`total_output_tokens` via `_tokens`, `by_purpose` with the same token fields),
 `page_scope(inspection_id)` (the page's inspections incl. rescans, and plans; a rescan id
 maps to its base), `browser_time(...)` (scan, run and test averages), `report(id)`.
 
@@ -354,7 +354,7 @@ replaces the first (history.js's `renderHistory` once replaced run.js's and brok
   `usageText(u, how)` / `usageNodes(u, {how, askAgain})` (FRESH / REUSED / STORED chip, "Ask
   again (fresh call)"), `when(iso)`; `usageState{report, listeners}`, `refreshUsage()` (after
   every `withModelProgress` and `renderReport`), `storedCalls(match)`; usage bar `#usage-bar`
-  and dialog `#usage-dialog`.
+  and dialog `#usage-dialog` (`renderUsageDialog`: this page only; all-time usage is on the dashboard).
 - `plan.js`: Plan stage. `api(url, options)` fetch helper, `planUI{inspectionId, plan,
   version, draft, dirty}`, `openPlan/loadPlan/ensurePlan/design(refine)/savePlan/approvePlan`,
   `discardChanges` (back to newest saved version), Confirm/Undo on assumptions,
@@ -379,7 +379,7 @@ replaces the first (history.js's `renderHistory` once replaced run.js's and brok
   `closeHistory`; version list with marks, `showDiff` (`diffTable` parses the unified diff;
   plan `changes` above it), `showFullVersion`, `restoreVersion` (confirm, POST restore,
   reload the tab via `onRestored`).
-- `dashboard.js`: Root Dashboard view (`stage-dashboard`). `dashState`, `loadDashboard`,
+- `dashboard.js`: Root Dashboard view (`stage-dashboard`). `dashState`, `loadDashboard`, `loadDashboardUsage` (four all-time model-usage KPI cards: tokens spent, calls, avg response, avg tokens in/out; from `GET /api/usage?points=true`), and the Token usage section `#dash-charts` (a `<details>`, folded by default; drawn on `toggle`): plain-SVG `drawStepsChart` (tokens by step, stacked in/out) and `drawSpeedChart` (output tokens vs response time, nearest-dot tooltip), colours `--chart-in`/`--chart-out` in style.css (checked with the dataviz palette validator),
   `renderDashboard`, `dashCard`, `renderDashPagination`; KPI strip, quick-inspect form,
   search/status filters, paginated 2-column tested-page cards; clicking a card calls
   `reopenInspection(id)` and enters the pipeline.

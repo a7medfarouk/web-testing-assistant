@@ -13,6 +13,8 @@
   --brass: #c9a24e;    /* header underline, active stage */
   --on-ink: #f5f0e6;
   --on-ink-muted: #c9bda6;
+  --chart-in: #b98a2c;   /* prompt tokens; validated with --chart-out for colour-blind separation */
+  --chart-out: #9c3049;  /* output tokens and call dots */
   --danger: #b42318;
   --selected: #6d28d9; /* ticked elements: violet, apart from the blue boxes and the orange hover */
   --selected-soft: #f1eafe;
@@ -880,6 +882,93 @@ table.compact td { padding: 4px 6px; border-top: 1px solid var(--border); }
 .usage-dialog-head h2 { margin: 0; }
 .usage-dialog h3 { margin: 16px 0 4px; font-size: 0.92rem; }
 .usage-dialog table.compact th { padding: 4px 6px; text-align: left; font-size: 0.75rem; color: var(--muted); }
+
+/* Dashboard token charts */
+.dash-charts { position: relative; }
+.dash-charts > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.dash-charts > summary::-webkit-details-marker { display: none; }
+.dash-charts > summary .muted { margin-left: 8px; font-size: 0.8rem; font-weight: 400; }
+.dash-charts-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+.dash-charts-toggle { /* a button-like pill; its chevron points down when folded, up when open */
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding: 6px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.dash-charts-toggle::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 0.15s;
+}
+.dash-charts-toggle:hover { background: var(--accent); color: #fff; } /* only on the pill itself; the whole bar still opens */
+.dash-charts .when-open { display: none; }
+.dash-charts[open] .when-open { display: inline; }
+.dash-charts[open] .when-closed { display: none; }
+.dash-charts[open] .dash-charts-toggle::after { margin-top: 3px; transform: rotate(-135deg); }
+.dash-charts[open] > summary { margin-bottom: 14px; }
+.dash-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+@media (max-width: 900px) { .dash-chart-grid { grid-template-columns: 1fr; } }
+.dash-chart { margin: 0; min-width: 0; }
+.dash-chart figcaption { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; font-size: 0.85rem; }
+.dash-chart figcaption .muted { font-size: 0.78rem; }
+.chart-legend { display: flex; gap: 14px; margin-bottom: 6px; font-size: 0.78rem; color: var(--muted); }
+.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.chart-swatch.in { background: var(--chart-in); }
+.chart-swatch.out { background: var(--chart-out); }
+.chart-svg { display: block; overflow: visible; }
+.chart-grid { stroke: var(--border); stroke-width: 1; }
+.chart-tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-label { fill: var(--text); font-size: 12px; }
+.chart-value { fill: var(--muted); font-size: 11px; }
+.chart-hit { fill: transparent; }
+.chart-row { outline: none; cursor: default; }
+.chart-row:hover .chart-hit, .chart-row:focus-visible .chart-hit { fill: var(--soft); }
+.bar-in { fill: var(--chart-in); }
+.bar-out { fill: var(--chart-out); }
+.chart-dot { fill: var(--chart-out); stroke: var(--surface); stroke-width: 2; }
+.chart-tip {
+  position: absolute;
+  z-index: 5;
+  min-width: 160px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 4px 14px rgba(43, 36, 32, 0.12);
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+.chart-tip-title { margin-bottom: 4px; color: var(--muted); }
+.chart-tip-row { display: flex; align-items: center; gap: 6px; }
+.chart-tip-row .chart-swatch { width: 12px; height: 3px; border-radius: 2px; }
 .usage-dialog tr.reused-row td { background: #fffaf0; }
 .usage-dialog tr.error-row td { background: #fdf1ef; color: #7a1a12; }
 
@@ -942,6 +1031,7 @@ table.compact td { padding: 4px 6px; border-top: 1px solid var(--border); }
 .dashboard-main {
   display: flex;
   flex-direction: column;
+  align-items: stretch; /* every section full width (the shared main rule aligns to the start) */
   gap: 18px;
   max-width: 1400px;
   margin: 0 auto;
@@ -982,15 +1072,49 @@ table.compact td { padding: 4px 6px; border-top: 1px solid var(--border); }
 }
 
 .dash-inspect-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: center;
   padding: 16px 18px;
 }
+.case-tape { /* a strip of tape across the top-right corner, as if holding the card; it carries the next case's number */
+  position: absolute;
+  top: 16px;
+  right: -27px;
+  width: 110px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(226, 208, 160, 0.9);
+  box-shadow: 0 1px 3px rgba(43, 36, 32, 0.15);
+  color: #5a4f44;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.66rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transform: rotate(45deg);
+  /* torn ends */
+  clip-path: polygon(0 0, 100% 0, 97% 25%, 100% 50%, 97% 75%, 100% 100%, 0 100%, 3% 75%, 0 50%, 3% 25%);
+  pointer-events: none;
+  z-index: 2;
+}
+.dash-inspect-card .dash-inspect-title, .dash-inspect-hint { padding-right: 40px; } /* clear of the tape */
 .dash-inspect-card label {
   margin: 0 0 8px;
   font-weight: 600;
 }
+.dash-inspect-card .dash-inspect-title { /* same type as the header title */
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1rem;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.dash-inspect-hint { margin: 4px 0 12px; color: var(--muted); font-size: 0.85rem; line-height: 1.45; }
 .dash-inspect-row {
   display: flex;
   gap: 8px;

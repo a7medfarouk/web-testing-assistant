@@ -94,7 +94,7 @@ Since Phase 1:
 - [x] Show the text difference between versions — **done** (Step 6: History panel in the Plan and Code tabs; coloured diff of any two versions; plan diffs also say what changes for the tests)
 - [x] Restore an earlier version — **done** (Step 6: saved again as a new version; a restored plan needs G1, restored code is checked before it can run)
 - [x] Per-call tokens and response time — **done** (Phase 1, Step 2 plan calls, Step 3 code calls including the fix attempt, Step 4 revisions)
-- [x] Session or page-level average response time — **done** (Step 6: both, in the usage bar on every tab and the usage dialog, with every call listed)
+- [x] Session or page-level average response time — **done** (Step 6: both, in the usage bar on every tab; per page in the usage dialog, with every call listed; all-time averages in the dashboard's KPI cards)
 
 **Integration and code defense (2)** — Step 8
 

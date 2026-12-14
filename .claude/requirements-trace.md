@@ -77,7 +77,7 @@ autonomy earn nothing extra.** Expect a code discussion at both submissions.
 | Show text diffs | ✅ | Step 6 History panel (`frontend/history.js`) in the Plan and Code tabs: any two versions, coloured diff; plan diffs add what changes for the tests (`GET /diff` → `changes`) |
 | Restore an earlier version | ✅ | Step 6: Restore saves a new `restore` version; a restored plan is a draft (G1), restored code is checked before it can run (G2) |
 | Token usage and response time for each call | ✅ | Every usage line on the Inspect, Plan, Code and Run screens, labelled FRESH / REUSED / STORED |
-| **Average response time per session or per page** | ✅ | Step 6: both, in the usage bar on every tab and the usage dialog (`GET /api/usage`, `backend/usage.py`); fresh calls only |
+| **Average response time per session or per page** | ✅ | Step 6: both, in the usage bar on every tab; per page in the usage dialog; all-time tokens, calls, average response and tokens in the dashboard's KPI cards and token charts (`GET /api/usage`, `backend/usage.py`); fresh calls only |
 
 ### Integration and code defense (2) — 🟡
 Reproducible setup; docs for architecture, resources and limitations (✅ `architecture.md`
