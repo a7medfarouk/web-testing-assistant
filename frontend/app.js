@@ -239,6 +239,7 @@ function renderReport(data) {
   state.data = data;
   state.selected.clear();
   refreshUsage(); // the usage bar now shows this page's averages (Step 6)
+  if ($("stage-dashboard").hidden) setCaseStamp(pageCaseStamp());
 
   const unique = data.elements.filter((e) => e.locators.some((l) => l.unique)).length;
   $("page-title").textContent = data.title || "(untitled page)";
@@ -283,8 +284,21 @@ function shotUrl(data) {
   return `/api/inspections/${encodeURIComponent(data.screenshot_id || data.inspection_id)}/screenshot`;
 }
 
+// The brass stamp in the header: the site under investigation, or on the dashboard how many
+// pages there are (set by renderDashboard).
+function setCaseStamp(text) {
+  $("case-stamp").textContent = text || "";
+  $("case-stamp").hidden = !text;
+}
+
+function pageCaseStamp() {
+  if (!state.data) return "";
+  try { return "Case · " + new URL(state.data.url).host; } catch { return ""; }
+}
+
 function showStage(name) {
   $("pipeline-nav").hidden = name === "dashboard";
+  setCaseStamp(name === "dashboard" ? "" : pageCaseStamp());
   $("usage-bar").hidden = name === "dashboard" || !usageState.report;
   for (const btn of stageButtons) {
     const active = btn.dataset.stage === name;

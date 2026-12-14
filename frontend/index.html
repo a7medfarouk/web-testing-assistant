@@ -3,13 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Web Testing Assistant</title>
+  <title>El Mokhber</title>
+  <link rel="icon" href="logo.webp" type="image/webp">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
     <div class="header-inner">
-      <h1>Web Testing Assistant</h1>
+      <h1 class="brand"><img src="logo.webp" alt="" width="52" height="52">El Mokhber</h1>
       <nav id="pipeline-nav" class="stages" aria-label="Workflow stages" hidden>
         <button type="button" class="stage stage-home" data-stage="dashboard" title="Back to dashboard" aria-label="Back to dashboard">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -24,6 +25,7 @@
         <button type="button" class="stage" data-stage="run" disabled title="Generate code that passes the checks first">Run</button>
         <button type="button" class="stage" data-stage="maintain" disabled title="Generate the code first">Maintain</button>
       </nav>
+      <span id="case-stamp" class="case-stamp" hidden></span>
     </div>
     <button id="usage-bar" type="button" class="usage-bar" hidden title="Model response time (fresh calls) apart from browser time. Click for every model call."></button>
   </header>

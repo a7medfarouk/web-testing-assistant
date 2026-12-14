@@ -107,7 +107,7 @@ def test_summarize_uses_selected_elements(client, inspection_id, monkeypatch, is
 
 def test_frontend_is_served(client):
     page = client.get("/")
-    assert page.status_code == 200 and "Web Testing Assistant" in page.text
+    assert page.status_code == 200 and "El Mokhber" in page.text
     assert 'class="stages"' in page.text
 
 

@@ -1,6 +1,8 @@
-# Web Testing Assistant
+# El Mokhber
 
-A human-in-the-loop assistant that helps a tester inspect a web page, design test cases, generate Playwright code, run approved tests and maintain them when the page changes. Built for the *Generative AI for Software Testing* course project.
+<img src="frontend/logo.webp" alt="El Mokhber logo" width="160">
+
+*El Mokhber* (Egyptian Arabic for "the detective") is a human-in-the-loop assistant that helps a tester inspect a web page, design test cases, generate Playwright code, run approved tests and maintain them when the page changes. Built for the *Generative AI for Software Testing* course project.
 
 **Status:** Phase 1 is submitted and Phase 2 is complete. Only the demo is left. Design, decisions and limitations: [`architecture.md`](architecture.md). Progress: [`docs/checklist.md`](docs/checklist.md).
 
@@ -205,7 +207,7 @@ backend/    FastAPI app (main.py), config.py, model_client.py, storage.py (inspe
             codegen.py (page object, test prompt), code_check.py (checks on the generated code),
             run_review.py (intent changes, revision from feedback),
             maintenance.py (rescan comparison, locator repairs), usage.py (model usage and timing)
-frontend/   index.html, style.css, app.js (Inspect screen), plan.js (Plan screen), code.js (Code screen),
+frontend/   index.html, style.css, logo.webp, app.js (Inspect screen), plan.js (Plan screen), code.js (Code screen),
             run.js (Run screen), maintain.js (Maintain screen), history.js (version history panel)
 practice/   server.py and pages/: the two-version practice site (port 8002)
 runner/     server.py (API), inspector.py (page inspection), executor.py (isolated test runs)

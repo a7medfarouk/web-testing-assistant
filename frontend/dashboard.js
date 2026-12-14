@@ -159,6 +159,9 @@ function renderDashPagination(data) {
 function renderDashboard(data) {
   const s = data.summary;
   $("dash-kpi-pages").textContent = String(s.pages_tested);
+  if (!$("stage-dashboard").hidden) {
+    setCaseStamp(`Case files · ${s.pages_tested} page${s.pages_tested === 1 ? "" : "s"}`); // in app.js
+  }
   $("dash-kpi-approved").textContent = String(s.approved_plans);
   $("dash-kpi-passing").textContent = `${s.latest_passed} / ${s.latest_total}`;
   $("dash-kpi-repairs").textContent = String(s.repairs_applied);

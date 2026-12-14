@@ -21,7 +21,7 @@ from backend.storage import (
     save_run_file, screenshot_path,
 )
 
-app = FastAPI(title="Web Testing Assistant")
+app = FastAPI(title="El Mokhber")
 db.init_db()
 
 

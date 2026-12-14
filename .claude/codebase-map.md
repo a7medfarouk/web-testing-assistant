@@ -337,7 +337,7 @@ Writes `SAMPLE_FILES` (sample.txt/png/pdf) into the run folder for upload steps;
 Plain scripts loaded in order `app.js` → `plan.js` → `code.js` → `run.js` → `maintain.js` → `history.js`, sharing globals.
 **Every top-level name must be unique across the scripts**: a second declaration silently
 replaces the first (history.js's `renderHistory` once replaced run.js's and broke runs).
-`tests/test_frontend.py` enforces it. Served by `FrontendFiles` (StaticFiles + `Cache-Control: no-cache`).
+`tests/test_frontend.py` enforces it. The app is named El Mokhber; `logo.webp` is the header logo and favicon. The header's brass stamp (`setCaseStamp`, `pageCaseStamp` in app.js) shows the inspected site, or on the dashboard the page count (set by `renderDashboard`). Served by `FrontendFiles` (StaticFiles + `Cache-Control: no-cache`).
 - `app.js`: Inspect stage. `$`, `el`, `describe`, `state{data, selected}`, `scrollWithin`;
   shared model-progress helpers `withModelProgress(request(callId), show(text))`,
   `progressText`, `setWorking(node, on)` (animated `.working` bar; status setters must use

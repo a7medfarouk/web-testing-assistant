@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Web Testing Assistant: a course project (FastAPI backend + Playwright runner + local Ollama model)
+El Mokhber ("the detective", formerly Web Testing Assistant): a course project (FastAPI backend + Playwright runner + local Ollama model)
 that inspects a page, designs tests with the tester (G1), generates Playwright POM tests,
 runs them (G2), maintains them after page changes (G3), and keeps every version with diffs,
 restores and model-usage averages. Phase 2 is complete (Steps 1–6, the gap fixes and the docs cleanup); only the demo and the
