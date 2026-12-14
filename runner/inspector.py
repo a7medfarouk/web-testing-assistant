@@ -28,7 +28,6 @@ from playwright.sync_api import sync_playwright
 MAX_ELEMENTS = 300  # cap per scan so huge pages stay fast and fit in a model prompt
 NETWORK_IDLE_MS = 5000  # best-effort wait so script-rendered pages (SPAs) can finish
 TEXT_LIMIT = 80  # text/labels are cut here; locators on cut text are skipped
-MAX_SCREENSHOT_HEIGHT = 6000  # px; very long pages are cut so the image stays small
 RESULTS_DIR = (
     Path(__file__).resolve().parent.parent / "inspection_results"
 )  # reports go here
@@ -473,20 +472,28 @@ def build_locators(page, el):
         options.append(("css_name", f"locator({q(css)})", page.locator(css)))
 
     # data-product-id="1" and the like
-    for attr in sorted(a for a in attrs if re.fullmatch(r"data-[a-z0-9_-]*id", a, re.I)
-                       and a != "data-testid"):
+    for attr in sorted(
+        a
+        for a in attrs
+        if re.fullmatch(r"data-[a-z0-9_-]*id", a, re.I) and a != "data-testid"
+    ):
         css = f"{el['tag']}[{attr}={css_quote(attrs[attr])}]"
         options.append(("css_data_id", f"locator({q(css)})", page.locator(css)))
 
     # Attributes and meaningful classes scoped by ancestor classes, for repeated items
     # (".features_items .productinfo a[data-product-id=\"1\"]"). Unique when found in the page.
-    if el.get("scoped_css") and all(el["scoped_css"] != f"{el['tag']}[{a}={css_quote(v)}]"
-                                    for a, v in attrs.items()):
+    if el.get("scoped_css") and all(
+        el["scoped_css"] != f"{el['tag']}[{a}={css_quote(v)}]" for a, v in attrs.items()
+    ):
         css = el["scoped_css"]
         options.append(("css_scoped", f"locator({q(css)})", page.locator(css)))
 
     # javascript: links ("javascript:void();") all share one href, so it says nothing
-    if el["tag"] == "a" and attrs.get("href") and not attrs["href"].lower().startswith("javascript:"):
+    if (
+        el["tag"] == "a"
+        and attrs.get("href")
+        and not attrs["href"].lower().startswith("javascript:")
+    ):
         css = f"a[href={css_quote(attrs['href'])}]"
         options.append(("css_href", f"locator({q(css)})", page.locator(css)))
 
@@ -559,7 +566,7 @@ def inspect_page(url, headless=False):
                 el.pop("raw_text", None)
                 elements.append(el)
 
-            screenshot, cut = take_screenshot(page)
+            screenshot = take_screenshot(page)
             status = response.status if response else None
             result = {
                 "about_locators": LOCATORS_EXPLANATION,  # keep first: top of every report
@@ -572,30 +579,23 @@ def inspect_page(url, headless=False):
                 "scan_seconds": round(perf_counter() - started, 2),
                 "element_count": len(elements),
                 "truncated": collected["total"] > len(elements),
-                "warnings": scan_warnings(
-                    page, status, collected["total"], elements
-                ),
+                "warnings": scan_warnings(page, status, collected["total"], elements),
                 "elements": elements,
                 "screenshot_png": screenshot,  # base64; the backend saves it as a file
             }
-            if cut:
-                result["warnings"].append(
-                    f"The screenshot shows only the top {MAX_SCREENSHOT_HEIGHT}px of the page."
-                )
             return result
         finally:
             browser.close()
 
 
 def take_screenshot(page):
-    """Full-page PNG as base64, cut at MAX_SCREENSHOT_HEIGHT. Returns (png, was_cut)."""
+    """Full-page PNG as base64, Returns png."""
     page.evaluate("window.scrollTo(0, 0)")
     width, height = page.evaluate(
         "[document.documentElement.scrollWidth, document.documentElement.scrollHeight]"
     )
-    clip = {"x": 0, "y": 0, "width": width, "height": min(height, MAX_SCREENSHOT_HEIGHT)}
-    png = page.screenshot(full_page=True, clip=clip)
-    return base64.b64encode(png).decode("ascii"), height > MAX_SCREENSHOT_HEIGHT
+    png = page.screenshot(full_page=True)
+    return base64.b64encode(png).decode("ascii")
 
 
 def scan_warnings(page, status, total, elements):
