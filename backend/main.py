@@ -122,6 +122,150 @@ def inspections():
     return found
 
 
+def _dashboard_item(item, plan):
+    """Build one dashboard card record for a saved inspection and its newest plan."""
+    entry = {
+        "inspection_id": item["inspection_id"],
+        "screenshot_id": item["inspection_id"],
+        "has_screenshot": item.get("has_screenshot", False),
+        "title": item.get("title"),
+        "url": item.get("url"),
+        "scanned_at": item.get("scanned_at"),
+        "element_count": item.get("element_count"),
+        "plan": None,
+        "code": None,
+        "last_run": None,
+        "maintenance": {"repairs_applied": 0, "open_rescan_id": None},
+    }
+    if not plan:
+        return entry
+
+    latest_plan = db.latest_version(plan["id"], "plan")
+    case_count = 0
+    if latest_plan:
+        parsed, _ = plan_design.parse_plan_content(latest_plan["content"])
+        if parsed:
+            case_count = len(parsed.get("cases", []))
+    entry["plan"] = {
+        "id": plan["id"],
+        "status": plan["status"],
+        "version": latest_plan["version"] if latest_plan else None,
+        "approved_version": plan["approved_version"],
+        "goal": plan["goal"],
+        "case_count": case_count,
+    }
+
+    code = _code_state(plan)
+    if code:
+        entry["code"] = {
+            "ready": code["ready"],
+            "stale": code["stale"],
+            "errors": code["summary"]["errors"],
+            "warnings": code["summary"]["warnings"],
+            "page_object_version": code["page_object_version"],
+            "tests_version": code["tests_version"],
+        }
+
+    runs = db.list_runs(plan["id"])
+    if runs:
+        r = runs[0]
+        entry["last_run"] = {
+            "id": r["id"],
+            "status": r["status"],
+            "passed": r["passed"],
+            "failed": r["failed"],
+            "total": r["total"],
+            "duration_s": r["duration_s"],
+            "finished_at": r["finished_at"],
+        }
+
+    rescans = db.list_rescans(plan["id"])
+    applied = [r for r in rescans if r["status"] == "applied"]
+    open_rescan = next((r for r in rescans if r["status"] == "open"), None)
+    entry["maintenance"] = {
+        "repairs_applied": len(applied),
+        "open_rescan_id": open_rescan["id"] if open_rescan else None,
+    }
+    if applied:
+        entry["screenshot_id"] = applied[0]["new_inspection_id"]
+    return entry
+
+
+def _matches_dashboard_status(entry, status):
+    if status == "approved":
+        return bool(entry["plan"] and entry["plan"]["status"] == "approved")
+    if status == "failing":
+        run = entry["last_run"]
+        return bool(run and (run["failed"] > 0 or run["status"] == "error"))
+    if status == "needs_repair":
+        code = entry["code"]
+        return bool(
+            entry["maintenance"]["open_rescan_id"] is not None
+            or (code and (code["stale"] or code["errors"] > 0))
+        )
+    return True
+
+
+@app.get("/api/dashboard")
+def dashboard(page: int = 1, page_size: int = 6, q: str = "", status: str = "all"):
+    """Summary KPIs and paginated list of tested pages for the root Dashboard view."""
+    if status not in ("all", "approved", "failing", "needs_repair"):
+        raise HTTPException(status_code=400, detail="status must be all, approved, failing, or needs_repair.")
+    page = max(1, page)
+    page_size = max(1, min(50, page_size))
+
+    plans = {}
+    for plan in db.list_plans():  # newest first
+        plans.setdefault(plan["inspection_id"], plan)
+
+    all_entries = []
+    for item in list_inspections(limit=None):
+        if db.rescan_of_inspection(item["inspection_id"]):
+            continue
+        all_entries.append(_dashboard_item(item, plans.get(item["inspection_id"])))
+
+    summary = {
+        "pages_tested": len(all_entries),
+        "approved_plans": sum(1 for e in all_entries if _matches_dashboard_status(e, "approved")),
+        "latest_passed": sum(e["last_run"]["passed"] for e in all_entries if e["last_run"]),
+        "latest_total": sum(e["last_run"]["total"] for e in all_entries if e["last_run"]),
+        "repairs_applied": sum(e["maintenance"]["repairs_applied"] for e in all_entries),
+    }
+
+    needle = q.strip().lower()
+    if needle:
+        searched = [
+            e for e in all_entries
+            if needle in (e["title"] or "").lower()
+            or needle in (e["url"] or "").lower()
+            or needle in ((e["plan"] or {}).get("goal") or "").lower()
+        ]
+    else:
+        searched = all_entries
+
+    counts = {
+        "all": len(searched),
+        "approved": sum(1 for e in searched if _matches_dashboard_status(e, "approved")),
+        "failing": sum(1 for e in searched if _matches_dashboard_status(e, "failing")),
+        "needs_repair": sum(1 for e in searched if _matches_dashboard_status(e, "needs_repair")),
+    }
+
+    filtered = [e for e in searched if _matches_dashboard_status(e, status)]
+    total = len(filtered)
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, total_pages)
+    start = (page - 1) * page_size
+    return {
+        "summary": summary,
+        "counts": counts,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "total_pages": total_pages,
+        "items": filtered[start : start + page_size],
+    }
+
+
 @app.get("/api/inspections/{inspection_id}")
 def get_inspection(inspection_id: str, current: bool = False):
     """One saved inspection, as /api/inspect returned it, to reopen it in the UI.

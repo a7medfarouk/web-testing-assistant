@@ -10,8 +10,15 @@
   <header>
     <div class="header-inner">
       <h1>Web Testing Assistant</h1>
-      <nav class="stages" aria-label="Workflow stages">
-        <button type="button" class="stage active" data-stage="inspect" aria-current="step">Inspect</button>
+      <nav id="pipeline-nav" class="stages" aria-label="Workflow stages" hidden>
+        <button type="button" class="stage stage-home" data-stage="dashboard" title="Back to dashboard" aria-label="Back to dashboard">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10.5L12 3l9 7.5"></path>
+            <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"></path>
+          </svg>
+        </button>
+        <span class="stage-sep" aria-hidden="true"></span>
+        <button type="button" class="stage" data-stage="inspect">Inspect</button>
         <button type="button" class="stage" data-stage="plan" disabled title="Inspect a page first">Plan</button>
         <button type="button" class="stage" data-stage="code" disabled title="Approve a test plan first">Code</button>
         <button type="button" class="stage" data-stage="run" disabled title="Generate code that passes the checks first">Run</button>
@@ -29,7 +36,59 @@
     <div id="usage-body"></div>
   </dialog>
 
-  <main id="stage-inspect">
+  <main id="stage-dashboard" class="dashboard-main">
+    <section class="dash-top">
+      <div class="dash-kpis">
+        <div class="card dash-kpi">
+          <span id="dash-kpi-pages" class="dash-kpi-num">0</span>
+          <span class="dash-kpi-label">Pages tested</span>
+        </div>
+        <div class="card dash-kpi">
+          <span id="dash-kpi-approved" class="dash-kpi-num">0</span>
+          <span class="dash-kpi-label">Approved plans</span>
+        </div>
+        <div class="card dash-kpi">
+          <span id="dash-kpi-passing" class="dash-kpi-num">0 / 0</span>
+          <span class="dash-kpi-label">Latest tests passing</span>
+        </div>
+        <div class="card dash-kpi">
+          <span id="dash-kpi-repairs" class="dash-kpi-num">0</span>
+          <span class="dash-kpi-label">Locator repairs</span>
+        </div>
+      </div>
+
+      <form id="dash-inspect-form" class="card dash-inspect-card">
+        <label for="dash-url">Inspect a new page</label>
+        <div class="dash-inspect-row">
+          <input id="dash-url" type="url" placeholder="https://example.com/login" required>
+          <button id="dash-inspect-btn" type="submit" class="primary">+ Inspect page</button>
+        </div>
+        <p id="dash-status" role="status"></p>
+      </form>
+    </section>
+
+    <section class="dash-toolbar">
+      <input id="dash-search" type="search" placeholder="Filter by title, URL or goal...">
+      <div id="dash-filters" class="dash-filters" role="group" aria-label="Filter pages by status">
+        <button type="button" class="dash-filter active" data-status="all">All (0)</button>
+        <button type="button" class="dash-filter" data-status="approved">Approved</button>
+        <button type="button" class="dash-filter" data-status="failing">Failing</button>
+        <button type="button" class="dash-filter" data-status="needs_repair">Needs repair</button>
+      </div>
+      <span id="dash-showing" class="muted dash-showing"></span>
+    </section>
+
+    <div id="dash-empty" class="card empty" hidden>
+      <h2>No tested pages yet</h2>
+      <p class="muted">Enter a URL above to inspect your first page, or adjust your search and filter.</p>
+    </div>
+
+    <div id="dash-grid" class="dash-grid"></div>
+
+    <nav id="dash-pagination" class="dash-pagination" aria-label="Dashboard pages" hidden></nav>
+  </main>
+
+  <main id="stage-inspect" hidden>
     <aside>
       <form id="inspect-form" class="card">
         <h2><span class="num">1</span>Inspect a page</h2>
@@ -368,5 +427,6 @@
   <script src="run.js"></script>
   <script src="maintain.js"></script>
   <script src="history.js"></script>
+  <script src="dashboard.js"></script>
 </body>
 </html>

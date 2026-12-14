@@ -272,6 +272,7 @@ function renderReport(data) {
 
 const stageButtons = document.querySelectorAll(".stage[data-stage]");
 const stageViews = {
+  dashboard: $("stage-dashboard"),
   inspect: $("stage-inspect"), plan: $("stage-plan"), code: $("stage-code"), run: $("stage-run"),
   maintain: $("stage-maintain"),
 };
@@ -283,6 +284,8 @@ function shotUrl(data) {
 }
 
 function showStage(name) {
+  $("pipeline-nav").hidden = name === "dashboard";
+  $("usage-bar").hidden = name === "dashboard" || !usageState.report;
   for (const btn of stageButtons) {
     const active = btn.dataset.stage === name;
     btn.classList.toggle("active", active);
@@ -290,6 +293,7 @@ function showStage(name) {
     else btn.removeAttribute("aria-current");
   }
   for (const [key, view] of Object.entries(stageViews)) view.hidden = key !== name;
+  if (name === "dashboard" && typeof loadDashboard === "function") loadDashboard(); // in dashboard.js
   if (name === "plan") openPlan(); // in plan.js
   if (name === "code") openCode(); // in code.js
   if (name === "run") openRun(); // in run.js
@@ -449,7 +453,7 @@ function renderUsageBar() {
   if (browser.length) nodes.push(el("span", "usage-bar-label browser", "Browser time"), el("span", "", browser.join(", ") + " avg"));
   nodes.push(el("span", "usage-bar-more", "Details"));
   $("usage-bar").replaceChildren(...nodes);
-  $("usage-bar").hidden = false;
+  $("usage-bar").hidden = !$("stage-dashboard").hidden;
 }
 
 function statsRow(label, s) {
@@ -648,6 +652,7 @@ async function reopenInspection(id) {
     renderReport(data);
     statusEl.textContent = "";
     loadRecent();
+    showStage("inspect");
   } catch (err) {
     statusEl.className = "error";
     statusEl.textContent = "Error: " + err.message;

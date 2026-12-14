@@ -253,6 +253,7 @@ locators[...], tests_by_case{case_id: func}, ready}`. Problem = `{level, file
 | `GET /api/plans/{id}/diff?kind=&a=&b=` | unified diff; plan diffs add `changes` (`run_review.intent_changes`) |
 | `POST /api/plans/{id}/versions/{kind}/{v}/restore` | restore as new version |
 | `GET /api/inspections` | Recent inspections, newest plan status; rescans carry `rescan_of` |
+| `GET /api/dashboard?page=&page_size=&q=&status=` | Root Dashboard: summary KPIs, filter counts, and paginated non-rescan pages with plan, code, last_run, and maintenance state |
 | `GET /api/inspections/{id}?current=true` | the plan's **current** inspection (after a repair: the renumbered rescan, `screenshot_id`) |
 | `POST /api/plans/{id}/runs` `{page_object_version, tests_version, tests?}` | **G2**: newest + ready + not stale, then runner `/run` (time limit `_run_timeout`: 120 s + approved waits beyond 5 s, max 300); saves results, screenshots, videos |
 | `GET /api/plans/{id}/runs`, `GET /api/runs/{id}`, `GET /api/runs/{id}/files/{name}` | run history, one run, png/webm |
@@ -378,6 +379,10 @@ replaces the first (history.js's `renderHistory` once replaced run.js's and brok
   `closeHistory`; version list with marks, `showDiff` (`diffTable` parses the unified diff;
   plan `changes` above it), `showFullVersion`, `restoreVersion` (confirm, POST restore,
   reload the tab via `onRestored`).
+- `dashboard.js`: Root Dashboard view (`stage-dashboard`). `dashState`, `loadDashboard`,
+  `renderDashboard`, `dashCard`, `renderDashPagination`; KPI strip, quick-inspect form,
+  search/status filters, paginated 2-column tested-page cards; clicking a card calls
+  `reopenInspection(id)` and enters the pipeline.
 
 Colours: unticked element boxes blue (`--accent`), ticked violet (`--selected`, with ✓),
 hover orange (#d9480f), "ok/confirmed" green.
