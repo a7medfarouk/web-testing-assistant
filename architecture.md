@@ -26,7 +26,7 @@ The backend never touches the target page. It only talks to the runner, the mode
 2. The backend sends the URL to the runner (`POST /inspect`).
 3. The runner opens the page, finds the interactive elements, builds candidate locators, and checks each locator on the live page.
 4. The runner returns the findings. The backend saves them as `data/inspections/<host>_<time>.json` and returns them with an `inspection_id`.
-5. The interface shows the findings. The tester ticks elements, optionally writes a testing goal, and clicks **Ask the model**. The goal isn't used by the scan; it also becomes the starting goal on the Plan screen.
+5. The interface shows the findings. The tester ticks elements, optionally writes a testing goal, and clicks **Summarize**: the model describes what those elements (or the whole page, if none are ticked) let a tester do and suggests one next step. The goal isn't used by the scan; it also becomes the starting goal on the Plan screen.
 6. The interface sends `inspection_id`, the goal and the selected element ids (`POST /api/summarize`).
 7. The backend loads the saved inspection, takes the selected elements from it, and sends them with the goal to Ollama.
 8. Ollama answers. The backend adds usage numbers (model, tokens, response time), writes them to `data/model_calls.jsonl`, and returns the answer to the interface.

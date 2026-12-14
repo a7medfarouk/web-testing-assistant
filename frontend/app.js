@@ -527,11 +527,11 @@ $("usage-bar").addEventListener("click", () => {
 });
 $("usage-close").addEventListener("click", () => $("usage-dialog").close());
 
-// "Ask the model" on the Inspect tab. fresh: skip the cache ("Ask again").
+// "Summarize" on the Inspect tab. fresh: skip the cache ("Ask again").
 async function askModel(fresh = false) {
   askButton.disabled = true;
   const answerNode = $("model-answer");
-  showModelResult("Asking the model...", null, false);
+  showModelResult("Summarizing...", null, false);
   setWorking(answerNode, true);
   try {
     const data = await withModelProgress(async (callId) => {

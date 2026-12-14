@@ -344,10 +344,10 @@ replaces the first (history.js's `renderHistory` once replaced run.js's and brok
   `classList.toggle("error")`, not `className =`, or the bar disappears);
   findings table (state chips incl. "inside a hidden area" for `clipped` and "clickable?" for
   `found_by`, tooltips in `FOUND_BY_TIPS`), filter, selection, annotated screenshot (boxes, hover/click sync),
-  testing goal `#goal` (in the "Ask the model" card since 2026-12-13, not the Inspect form:
+  testing goal `#goal` (in the "Summarize with the model" card since 2026-12-13, not the Inspect form:
   the scan never used it; it feeds /api/summarize and pre-fills an empty `#plan-goal` in
   `openPlan`, even when Plan was opened first),
-  `showStage(name)` for the stage bar (`inspect|plan|code|run|maintain`), "Ask the model",
+  `showStage(name)` for the stage bar (`inspect|plan|code|run|maintain`), "Summarize" (`askModel`),
   Recent inspections (`loadRecent`, `reopenInspection` with `?current=true`), `shotUrl(data)`
   (uses `screenshot_id` after a repair).
   Step 6: `askModel(fresh)`; usage helpers `tokenText` ("not reported by Ollama"),

@@ -190,7 +190,7 @@ uv run pytest      # runs tests/ with a temporary data folder; the real data/ is
 ## Features
 
 - **Inspect:** finds a page's interactive elements and checks every candidate locator on the live page. An annotated screenshot numbers each element; click a box to select it.
-- **Ask the model:** a question about the selected elements, answered by the local model with its tokens and time.
+- **Summarize with the model:** the local model describes what the ticked elements (or the whole page) let a tester do and suggests one next step, with its tokens and time.
 - **Plan (G1):** the model suggests test cases and asks questions; the tester edits, confirms assumptions and approves.
 - **Code:** a Page Object Model built from the inspection, test functions written by the model, and strict checks before anything can run.
 - **Run (G2):** approved tests run headless in the isolated runner, with a screenshot and video per test. Feedback leads to a revised case and an approved rerun.
