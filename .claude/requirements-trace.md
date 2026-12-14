@@ -23,15 +23,15 @@ autonomy earn nothing extra.** Expect a code discussion at both submissions.
 | Explicit approval before running tests (G2) | ❌ | Step 4 |
 | Explicit approval before applying maintenance changes (G3) | ❌ | Step 5 |
 | Local/free model only, no paid APIs | ✅ | Ollama `qwen2.5-coder:7b` |
-| Document model, configuration, hardware, practical resource limits | 🟡 | README + `architecture.md` "Resources and limits". Rate limits and Phase 2 workloads are still missing (Step 8) |
+| Document model, configuration, hardware, practical resource limits | ✅ | README + `architecture.md` "Resources and limits" (Phase 2 workloads, a larger real site) and "Rate limits" |
 | Keep inspection results so later steps use what was observed | ✅ | `data/inspections/*.json`; plans reference `inspection_id` |
-| Evaluation uses an instructor site **plus a modified version**, with a few pages and workflows | ⚠ | See gap G-1 (multi-page) and G-3 (rescan linkage) |
+| Evaluation uses an instructor site **plus a modified version**, with a few pages and workflows | ✅ | One page per plan by decision (G-1); cross-page results are checked with URL, title, page-text or alert checks. Rescan linkage done (G-3) |
 
 ## Phase 1 (submitted)
 
 | Requirement | Status | Where |
 |---|---|---|
-| Component diagram + data flow (UI, model, storage, isolated runner); approval points, validation, later use of the inspection | ✅ | `architecture.md`, `web_assistant_architecture.png`. Title still says "Phase 1": it must describe the updated design by the final submission |
+| Component diagram + data flow (UI, model, storage, isolated runner); approval points, validation, later use of the inspection | ✅ | `architecture.md`, `web_assistant_architecture.png`. Retitled 2026-12-14 for the final design, with "What changed since Phase 1" |
 | URL in, **visible** browser, interactive elements, labels/attributes, candidate locators, structured findings linked to the page | ✅ | `runner/inspector.py`; `app.js` table + annotated screenshot + page link. Since 2026-12-14 it also finds script-driven buttons with no href or role (`found_by`), and marks hover-only copies as `clipped` |
 | Tester sets a goal and selects elements or refines scope | ✅ | Goal + element selection (the scope feature was removed; selection alone satisfies the "or") |
 | One meaningful model call on inspection data; model/version, hardware, tokens, time | ✅ | `/api/summarize`; `model_calls.jsonl` (model, digest, tokens, time). Hardware is documented in `architecture.md` but not stored per call |
@@ -43,7 +43,7 @@ autonomy earn nothing extra.** Expect a code discussion at both submissions.
 | Requirement | Status | Where |
 |---|---|---|
 | Cases based on inspected elements **and** the tester's requirements | ✅ | `plan_design.build_messages`, `validate_plan` (element must exist and have a unique locator) |
-| Actions and meaningful expected results | ✅ | `ACTIONS` (13), `CHECKS` (25) → Playwright `expect`, plus a wait per expected result (`timeout_s`). See `docs/phase2-gaps-inspector-and-plan-options.md` |
+| Actions and meaningful expected results | ✅ | `ACTIONS` (13), `CHECKS` (25) → Playwright `expect`, plus a wait per expected result (`timeout_s`). See `docs/phase2-inspector-and-plan-options.md` |
 | Editing, clarification, explicit approval of the plan | ✅ | `plan.js` editor; questions; `POST /approve` (G1) |
 
 ### Test implementation (4) — Step 3 ✅
@@ -79,9 +79,10 @@ autonomy earn nothing extra.** Expect a code discussion at both submissions.
 | Token usage and response time for each call | ✅ | Every usage line on the Inspect, Plan, Code and Run screens, labelled FRESH / REUSED / STORED |
 | **Average response time per session or per page** | ✅ | Step 6: both, in the usage bar on every tab and the usage dialog (`GET /api/usage`, `backend/usage.py`); fresh calls only |
 
-### Integration and code defense (2) — Step 8 ❌
-Reproducible setup; docs for architecture, resources and limitations; full demo; be able
-to explain the assistant code **and** the generated tests.
+### Integration and code defense (2) — 🟡
+Reproducible setup; docs for architecture, resources and limitations (✅ `architecture.md`
+2026-12-14: decisions, rate limits, limitations); full demo; be able to explain the assistant
+code **and** the generated tests. Docker images still to rebuild and try.
 
 ### Required demo sequence (Phase 2)
 1. Inspect → 2. review and approve cases ✅ → 3. review code ✅ → 4. approve execution ✅ → 5. inspect
@@ -110,7 +111,7 @@ end-to-end demo video. `data/` is gitignored, so the plans, code, runs, inspecti
 | Page content is data, not instructions | ✅ | `textContent`; rule in every prompt |
 | Show **model response time apart from browser/test time** | ✅ | Run summary shows test time apart; each model call shows its own; the Step 6 usage bar shows model and browser averages apart |
 | Use provider token counts; **label any estimates** | ✅ | Ollama's counts only; a missing count says "not reported by Ollama" (G-2, Step 6); the live progress count is labelled approximate |
-| Document rate limits and resource constraints | ❌ | Step 8 |
+| Document rate limits and resource constraints | ✅ | `architecture.md` "Rate limits" and "Resources and limits" |
 | **Distinguish reused results from fresh calls** | ✅ | Step 6: identical requests come from a cache (`model_cache`) and are labelled REUSED with the original call's time, with "Ask again (fresh call)"; results shown again after a reload are STORED; averages count fresh calls only |
 
 ## Gaps found by the brief check (decide before the step that needs them)
@@ -118,10 +119,11 @@ end-to-end demo video. `data/` is gitignored, so the plans, code, runs, inspecti
 All eight were added to `docs/checklist.md` on 2026-12-13, marked *brief check*, under
 the step they belong to. Tick them there; update this list only if the analysis changes.
 **Resolved:** G-2 (Step 6: "not reported by Ollama"), G-3 (Step 5: `id_map` + current
-inspection), G-4 and G-5 (Step 4). G-6 is answered by a decision (headless, with screenshots
-and videos). Open: G-1, G-7, G-8.
+inspection), G-4 and G-5 (Step 4), G-7 (2026-12-14: `architecture.md` rewritten for the final design). G-1 and
+G-6 are answered by decisions (one page per plan; headless runs with screenshots and videos),
+both explained in `architecture.md` "Design decisions". Open: G-8.
 
-- **G-1 Multi-page workflows (⚠ evaluation risk).** A plan is tied to one inspection,
+- **G-1 Multi-page workflows.** *(Decided 2026-12-14: out of scope, one page per plan.)* A plan is tied to one inspection,
   meaning one page. `code_check` requires the page object `URL` to equal that page, and
   element checks may only use elements from that inspection. A flow like "login, then
   the dashboard shows X" can only check the second page with the page checks
@@ -146,7 +148,7 @@ and videos). Open: G-1, G-7, G-8.
   (a pytest node id per case, from `tests_by_case`) so Step 5 can rerun one test.
 - **G-6 Visible browser for execution.** Docker sets `RUNNER_HEADLESS=true`. Demo
   execution in local mode, or document that limitation.
-- **G-7 Architecture doc is still "Phase 1".** It must explain the updated design (the
+- **G-7 Architecture doc is still "Phase 1".** *(Resolved 2026-12-14.)* It must explain the updated design (the
   brief allows revisions after feedback, if they are explained).
 - **G-8 Hardware per call.** It is only in `architecture.md`. If graders expect it next to
   the usage evidence, add it to the log or the export.

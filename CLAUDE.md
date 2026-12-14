@@ -3,7 +3,8 @@
 Web Testing Assistant: a course project (FastAPI backend + Playwright runner + local Ollama model)
 that inspects a page, designs tests with the tester (G1), generates Playwright POM tests,
 runs them (G2), maintains them after page changes (G3), and keeps every version with diffs,
-restores and model-usage averages. Phase 2 Steps 1–6 are done; Step 7 (demo rehearsal) is next.
+restores and model-usage averages. Phase 2 is complete (Steps 1–6, the gap fixes and the docs cleanup); only the demo and the
+submission exports are left.
 
 **Read `.claude/codebase-map.md` first** for modules, data shapes, API routes, DB schema,
 checks and conventions. Read code only for details the map doesn't cover. If you change
@@ -17,10 +18,10 @@ step, so no graded requirement gets skipped.
 Progress and the next step live in `docs/checklist.md`. Each step's design lives in
 `docs/phase2-stepN-*.md`.
 
-**Known gaps on a real site:** `docs/automationexercise-gaps.md` is a prioritised checklist
-from a full run on automationexercise.com (multi-page tests, href-less buttons, hover and
-upload actions, validation-message checks, test accounts, invented URL/title assertions).
-Pick work from its P1 list, in its suggested order, and tick items there when done.
+**Known limitations:** the "Limitations" and "Design decisions" sections of `architecture.md`
+list what the assistant can't do (one page per plan by decision, pages behind earlier steps,
+test data, repeated items, iframes, ads). The gap-list doc from the automationexercise.com run
+was folded into them; it is in git history (commit `3c8f1c6`).
 
 ## Commands
 

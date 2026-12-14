@@ -1,7 +1,7 @@
-# Gap fixes: script-driven buttons, more actions and checks, waits
+# Inspector and plan options: script-driven buttons, more actions and checks, waits
 
-**Date:** 2026-12-14, after Phase 2 Step 6. **Context:** P1 and P2 items from
-[automationexercise-gaps.md](automationexercise-gaps.md), and two plan-editor requests from the team:
+**Date:** 2026-12-14, after Phase 2 Step 6. **Context:** gaps found in a full run on automationexercise.com
+(the ones still open are listed under [Limitations](../architecture.md#limitations)), and two plan-editor requests from the team:
 - more options for steps and expected results (e.g. "button is enabled");
 - a way to wait for a result.
 
@@ -179,9 +179,6 @@ On a scratch data folder, with a throwaway runner container and the local Ollama
 - the wait box squeezed the element drop-down at narrow widths;
 - the hidden-area tooltip said "0 px area", which doesn't describe the overflow case.
 
-## 7. Not done (still open in the gap list)
+## 7. Not done
 
-- Element counts and checks on one row of a list.
-- Tests across pages, inspecting after steps, and test data and accounts.
-- Prompt rules for fresh-browser cases and for alerts versus in-page popups.
-- Ads in inspections, and iframes.
+The gaps still open are listed under [Limitations](../architecture.md#limitations) in `architecture.md`: element counts and list rows, pages behind earlier steps, test data and accounts, logic errors the validation doesn't catch, ads in inspections, and iframes. Tests across several pages are out of scope by the team's decision (one page per plan).

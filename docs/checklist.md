@@ -2,37 +2,19 @@
 
 Progress against the course brief (Phase 1 and Phase 2), so anyone on the team can see what is done and where to pick up. Update it at the end of every step.
 
-**Last updated:** 2026-12-14, after the gap fixes (script-driven buttons, more actions and checks, waits).
+**Last updated:** 2026-12-14, after the docs cleanup.
 
 ## Where to pick up
 
-**Next:** [Step 7 — Rehearsal](#step-7--rehearsal-next).
+**The project is feature-complete. Only the demo is left**, plus three submission chores:
 
-Before starting Step 7:
+1. **Rehearse and record the demo** on the practice site ([Step 7](#step-7--rehearsal-next)), including an ambiguous change, a version diff and a restore.
+2. **Export the submission evidence** from `data/` (gitignored): approved plans, generated code, run results and `model_calls.jsonl`, with the hardware named next to the usage log.
+3. **Rebuild and try the Docker images** (`docker compose up --build`). They weren't rebuilt after Steps 4–6.
 
-1. Run `uv sync` and `uv run pytest`. It should end with **328 passed**. 13 tests start headless Chromium (on local pages and the practice site). They skip, rather than fail, when Chromium can't start, e.g. when Playwright wants a newer build than the one installed (`uv run playwright install chromium`).
-2. **Restart the backend** after pulling Step 6: it creates the new `model_cache` table on start, and the session averages count from the start.
-3. Step 6 was checked live on a copy of the team data ([phase2-step6-versioning.md §9](phase2-step6-versioning.md#9-tests)):
-   - plan and page object History, diff and restore, including the Step 5 repair diff;
-   - the usage bar and dialog;
-   - a reused answer, and "Ask again (fresh call)".
-4. **Changed in Step 6, worth knowing:**
-   - **identical model requests are answered from a cache** (`model_cache` table), labelled REUSED, with an "Ask again (fresh call)" button. Endpoints that call the model take `?fresh=true`;
-   - code is **stale only if the approved test cases changed**, not when only the approved version number changed (`_same_cases()` in `backend/main.py`);
-   - every `model_calls.jsonl` line has `session` and `reused`; code calls have `tests_version`;
-   - **frontend scripts share one global scope:** a top-level name must be unique across `frontend/*.js`. `tests/test_frontend.py` checks this; a clash broke the Run tab after Step 6 was built. The frontend is now served with `Cache-Control: no-cache`, but do one hard reload (Cmd+Shift+R) after pulling Step 6.
-5. **Gaps on a real site:** a full run on automationexercise.com (2026-12-14) found what the assistant still needs for multi-page flows, hidden or href-less buttons, hover and upload actions, validation-message checks, test accounts and invented URL/title assertions: [automationexercise-gaps.md](automationexercise-gaps.md). Decide which of its P1 items go before the demo.
-6. **Gap fixes (2026-12-14)**, see [phase2-gaps-inspector-and-plan-options.md](phase2-gaps-inspector-and-plan-options.md):
-   - **What changed:**
-     - the inspector finds buttons with no `href` or role (onclick, tabindex, pointer cursor) and marks hover-only copies as "inside a hidden area";
-     - 13 actions (hover, upload, double-click, type, clear, focus, blur, …) and 25 checks (enabled, disabled, attribute, has class, browser validation message, exact URL and title, …);
-     - "wait up to N s" on each expected result;
-     - the code prompt lists only the forms in use.
-   - **Worth knowing:**
-     - a rescan of an older inspection lists the newly found clickable elements as **new**;
-     - `to_have_text` now means "text is exactly";
-     - an assertion keyword other than `timeout=` is an error.
-7. **Open:** the Docker images weren't rebuilt and tried after Steps 4–6. The runner image needs `pytest-playwright`, and there is a `practice` service (`docker compose config` passes). Do this before the submission (Step 8) at the latest.
+Before a run: `uv sync`, then `uv run pytest` (328 tests; 13 of them start headless Chromium and skip if it can't start). Restart the backend after pulling, and do one hard reload in the browser.
+
+Design, decisions (headless runs, one page per plan) and limitations are in [`architecture.md`](../architecture.md).
 
 How we work on each step: write the plan → get approval → build → document it in `docs/phase2-stepN-*.md` → run the tests and a live check → update this checklist.
 
@@ -48,14 +30,14 @@ How we work on each step: write the plan → get approval → build → document
 - [x] Page content treated as data, not instructions — **done** (`textContent` in the UI, rule in every prompt)
 - [x] Provider token counts used (from Ollama), not estimates — **done**
 - [x] *Brief check:* missing token counts are labelled — **done** (Step 6: "not reported by Ollama" everywhere instead of "null"; nothing is estimated, and the live progress count is labelled as approximate)
-- [ ] *Brief check:* **workflows across pages.** A plan is tied to one inspection, which is one page: the page object's `URL` must equal that page, and element checks may only use that page's elements. After an action that opens another page (e.g. login → dashboard), only the page checks (URL, title, page text) and `alert_text` can check the new page. Decide whether that is enough for the evaluation site, or whether a plan needs several inspections or page objects (decide before Step 4)
+- [x] *Brief check:* **workflows across pages** — **decided: out of scope, one page per plan** (2026-12-14; explained in `architecture.md` "Design decisions"). Original wording: A plan is tied to one inspection, which is one page: the page object's `URL` must equal that page, and element checks may only use that page's elements. After an action that opens another page (e.g. login → dashboard), only the page checks (URL, title, page text) and `alert_text` can check the new page. Decide whether that is enough for the evaluation site, or whether a plan needs several inspections or page objects (decide before Step 4)
 - [x] Assistant asks for clarification when the evidence is insufficient — **done** (Step 2: questions in the plan, answered or dismissed before approval)
 - [x] Explicit approval before running tests (G2) and before applying maintenance changes (G3) — **done** (G1 Step 2, G2 Step 4, G3 Step 5)
 - [x] Runner limited to the approved target URL, with controlled filesystem access and no free host commands — **done** (Step 4: page loads only to the target host, fresh temporary folder, minimal environment, `python -I`, timeout, code checks; local runs have no container wall, see Step 4 §11)
 - [x] Model response time shown separately from browser/test time — **done** (Step 4: run summary shows test time; each model call shows its own time. Step 6: the usage bar shows model and browser averages apart)
 - [x] Test intent can't be weakened silently — **done** (Step 3 intent check on code; Step 4 intent changes on plan approval need confirmation)
 - [x] Reused results distinguished from fresh model calls — **done** (Step 6: identical requests are answered from a cache and labelled REUSED with the original call's time; results shown again after a reload are labelled STORED; averages count fresh calls only)
-- [ ] Rate limits and resource constraints documented for Phase 2 workloads (Step 8)
+- [x] Rate limits and resource constraints documented for Phase 2 workloads — **done** (`architecture.md` "Rate limits" and "Resources and limits")
 
 ## Phase 1 (10 pts) — submitted, positive feedback
 
@@ -116,14 +98,14 @@ Since Phase 1:
 
 **Integration and code defense (2)** — Step 8
 
-- [ ] Reproducible setup and updated docs (architecture, resources, limitations)
-- [ ] *Brief check:* `architecture.md` is still titled "Architecture (Phase 1)". The brief asks the final submission to explain the updated design (Phase 2 gates, runner isolation, storage, what changed after the Week 9 feedback)
+- [ ] Reproducible setup and updated docs (architecture, resources, limitations) — docs **done** (2026-12-14); the Docker images still need a rebuild and a try
+- [x] *Brief check:* **done** (2026-12-14: retitled, with "What changed since Phase 1", "Design decisions" and "Limitations"). Original wording: `architecture.md` is still titled "Architecture (Phase 1)". The brief asks the final submission to explain the updated design (Phase 2 gates, runner isolation, storage, what changed after the Week 9 feedback)
 - [ ] Full demo, and be able to explain the assistant code and the generated tests
 
 **Phase 2 submission**
 
 - [ ] Source code, setup, model/resource config
-- [ ] Architecture and limitations
+- [x] Architecture and limitations — **done** (`architecture.md`)
 - [ ] Approved test cases and generated code
 - [ ] Run evidence and model usage logs. *Brief check:* the hardware is only in `architecture.md`, not stored with each call in `model_calls.jsonl`. Add it to the log or to the export, so the usage evidence names its hardware
 - [ ] Demo video: the required sequence, plus an ambiguous change, a version diff and a restore
@@ -144,9 +126,10 @@ Since Phase 1:
 | 4 | Execution and review (G2), runner isolation | **Done** | [phase2-step4-execution.md](phase2-step4-execution.md) |
 | 5 | Maintenance: rescan, compare, repairs (G3), practice site | **Done** | [phase2-step5-maintenance.md](phase2-step5-maintenance.md) |
 | 6 | Versioning UI (history, diff, restore), timing averages, model-call cache | **Done** | [phase2-step6-versioning.md](phase2-step6-versioning.md) |
-| — | Gap fixes from the automationexercise.com run: script-driven buttons, 13 actions, 25 checks, waits | **Done** | [phase2-gaps-inspector-and-plan-options.md](phase2-gaps-inspector-and-plan-options.md) |
+| — | Inspector and plan options (after the automationexercise.com run): script-driven buttons, 13 actions, 25 checks, waits | **Done** | [phase2-inspector-and-plan-options.md](phase2-inspector-and-plan-options.md) |
+| — | Docs cleanup: `architecture.md` for the final design (decisions, rate limits, limitations), README, gap list folded in | **Done** | [architecture.md](../architecture.md) |
 | 7 | Rehearse the demo on the practice site (site built in Step 5) | **Next** | — |
-| 8 | Docs, exports and submission | To do | — |
+| 8 | Exports, Docker check and submission (docs done) | To do | — |
 
 ### Step 3 — POM code generation and review (done)
 
@@ -170,5 +153,7 @@ Built as planned: a History panel in the Plan and Code tabs (any two versions, a
 
 ### Step 8 — Docs and submission
 
-- Update `architecture.md` (approval gates, runner isolation, storage, limitations) and the README; bonus write-up; export approved plans, generated code, run evidence and `model_calls.jsonl`.
-- *Brief check:* retitle `architecture.md` for Phase 2 and say what changed since Week 9; document rate limits; make sure the usage evidence names the hardware.
+- ~~Update `architecture.md` and the README; retitle it; say what changed since Phase 1; document rate limits~~ **done** (2026-12-14).
+- Bonus write-up (the annotated preview; `architecture.md` "What changed since Phase 1" already explains it).
+- Export approved plans, generated code, run evidence and `model_calls.jsonl`, and make sure the usage evidence names the hardware.
+- Rebuild and try the Docker images.

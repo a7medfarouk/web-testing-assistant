@@ -2,7 +2,7 @@
 
 A human-in-the-loop assistant that helps a tester inspect a web page, design test cases, generate Playwright code, run approved tests and maintain them when the page changes. Built for the *Generative AI for Software Testing* course project.
 
-**Current status: Phase 2, step 6 of 8.** Phase 1 (architecture and guided inspection) is submitted. Phase 2 has storage (step 1), collaborative test design with approval gate G1 (step 2), Page Object Model code generation with checks and review (step 3), execution with approval gate G2, results, feedback and reruns (step 4), and assisted maintenance with approval gate G3: rescan, compare, locator repairs, plus a practice site to demo it on (step 5), and version history with diffs and restores, page and session averages of model time, and a cache of identical model requests (step 6). The demo rehearsal comes next. See [Status](#status) and [`docs/checklist.md`](docs/checklist.md).
+**Status:** Phase 1 is submitted and Phase 2 is complete. Only the demo is left. Design, decisions and limitations: [`architecture.md`](architecture.md). Progress: [`docs/checklist.md`](docs/checklist.md).
 
 ## Architecture
 
@@ -11,7 +11,7 @@ A human-in-the-loop assistant that helps a tester inspect a web page, design tes
 | Component | Folder | Role |
 |---|---|---|
 | Web interface | `frontend/` | Plain HTML/CSS/JS. The tester enters a URL and a testing goal, then reviews the findings. |
-| Backend | `backend/` | FastAPI on :8000. Serves the UI and forwards requests to the runner. Will orchestrate the model and enforce approvals. |
+| Backend | `backend/` | FastAPI on :8000. Serves the UI, calls the runner and the model, validates every plan and code version, and enforces the approval gates G1–G3. |
 | Runner | `runner/` | FastAPI on :8001. The only process that controls the browser (Playwright, Chromium). |
 | Local model | `ollama/` | Ollama serving `qwen2.5-coder:7b`. |
 | State storage | `data/` | JSON files for inspections, SQLite (`data/assistant.db`) for test plans, versions of the test cases and code, and test runs. |
@@ -35,6 +35,7 @@ Open http://localhost:8000.
 | `ollama` | Ollama server. The model store is the host's `~/.ollama` (bind mount) |
 | `ollama-pull` | One-shot: pulls the model only if the store doesn't have it |
 | `ollama-warmup` | Keeps the model loaded so the first prompt is fast |
+| `practice` | The two-version practice site on :8002 |
 
 To inspect an app running on your machine, use `http://host.docker.internal:PORT`, not `localhost`.
 
@@ -100,7 +101,7 @@ After an inspection, open **Plan** in the stage bar:
 1. Check the goal and add any requirements you know (e.g. "a wrong password shows an alert saying validation failed").
 2. **Design tests**: the local model suggests up to 6 cases using only the inspected elements, and asks questions where the expected behaviour isn't clear.
 3. Answer or dismiss the questions, edit the cases, and **Confirm** the model's assumptions (yellow); **Undo** takes a confirmation back. Use **Refine plan** to send your answers and edits back to the model (what you confirmed stays confirmed), **Save changes** to keep your edits, or **Discard changes** to go back to the last saved version.
-   Steps use 13 actions (fill, type, clear, press, select, upload a sample file, click, double-click, hover, check, uncheck, focus, blur). Expected results use 25 checks: state (visible, enabled, checked, focused, …), content (text, value, attribute, CSS class), the browser's own validation message, the page's URL, title and text, and browser alerts. Each expected result can **wait up to N seconds** (default 5, at most 60). Details: [`docs/phase2-gaps-inspector-and-plan-options.md`](docs/phase2-gaps-inspector-and-plan-options.md).
+   Steps use 13 actions (fill, type, clear, press, select, upload a sample file, click, double-click, hover, check, uncheck, focus, blur). Expected results use 25 checks: state (visible, enabled, checked, focused, …), content (text, value, attribute, CSS class), the browser's own validation message, the page's URL, title and text, and browser alerts. Each expected result can **wait up to N seconds** (default 5, at most 60). Details: [`docs/phase2-inspector-and-plan-options.md`](docs/phase2-inspector-and-plan-options.md).
 4. **Approve plan (G1)** once nothing is red or yellow. Every save is a new version, and editing an approved plan makes a new draft.
 
 Details: [`docs/phase2-step2-test-design.md`](docs/phase2-step2-test-design.md).
@@ -186,23 +187,15 @@ uv run pytest      # runs tests/ with a temporary data folder; the real data/ is
                    # A few tests start headless Chromium on a local page (skipped if it isn't installed).
 ```
 
-## Status
+## Features
 
-| Area | State |
-|---|---|
-| Page inspection (elements, labels, attributes, locators) | Done |
-| Web UI (URL, goal, findings table, filter, element selection) | Done |
-| Docker setup (backend, runner, Ollama, model pull/warmup) | Done |
-| Saving inspections | Done |
-| Model call over the selected elements, with token and timing logs | Done |
-| Design document (`architecture.md`) | Done |
-| Storage for plans, versions and runs (SQLite + API) | Done (Phase 2, step 1) |
-| Collaborative test design: model-suggested cases, questions, editor, validation, approval G1 | Done (Phase 2, step 2) |
-| Playwright code with POM: generated page object, model-written tests, checks, code review | Done (Phase 2, step 3) |
-| Execution: approval G2, isolated headless runs, screenshots, videos, feedback, revision, reruns | Done (Phase 2, step 4) |
-| Maintenance: rescan, compare, evidence-backed locator repairs, ambiguity questions, approval G3, practice site | Done (Phase 2, step 5) |
-| Version history (diff, restore), page and session model-time averages, cache of identical model requests | Done (Phase 2, step 6) |
-| Demo rehearsal on the practice site | Phase 2, step 7 |
+- **Inspect:** finds a page's interactive elements and checks every candidate locator on the live page. An annotated screenshot numbers each element; click a box to select it.
+- **Ask the model:** a question about the selected elements, answered by the local model with its tokens and time.
+- **Plan (G1):** the model suggests test cases and asks questions; the tester edits, confirms assumptions and approves.
+- **Code:** a Page Object Model built from the inspection, test functions written by the model, and strict checks before anything can run.
+- **Run (G2):** approved tests run headless in the isolated runner, with a screenshot and video per test. Feedback leads to a revised case and an approved rerun.
+- **Maintain (G3):** a rescan compares the page with the saved inspection and proposes locator repairs with evidence, asking when the match is ambiguous.
+- **History and usage:** every version kept, with diffs and restores; page and session averages of model time, apart from browser time; identical requests answered from a cache and labelled.
 
 ## Project layout
 
@@ -219,5 +212,5 @@ runner/     server.py (API), inspector.py (page inspection), executor.py (isolat
 ollama/     pull-model.sh, warmup.sh
 data/       saved inspections and the model usage log
 docs/       design documents, one per Phase 2 step, and checklist.md (project progress)
-tests/      pytest tests for the backend
+tests/      pytest tests for the backend, runner, inspector and frontend scripts
 ```

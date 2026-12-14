@@ -1,7 +1,7 @@
 # Codebase map (Claude's reference)
 
 Written 2026-12-13 at commit `a0e3b85`; updated 2026-12-13 after Phase 2 Step 6
-(Steps 1–6 done; Step 7 next). Steps 4–6: see `docs/phase2-step4-execution.md`,
+(Steps 1–6 done); docs cleaned up 2026-12-14: only the demo is left. Steps 4–6: see `docs/phase2-step4-execution.md`,
 `docs/phase2-step5-maintenance.md`, `docs/phase2-step6-versioning.md`.
 Read this instead of re-parsing the code. If a fact here looks wrong, check the
 named file and fix this map. Human-facing docs: `README.md`, `architecture.md`,
@@ -425,7 +425,9 @@ hover orange (#d9480f), "ok/confirmed" green.
 
 ## 10. What's next (from `docs/checklist.md`)
 
-Step 7 — rehearse and record the demo on the practice site (including a version diff and a
-restore). Before or alongside it: the P1 gaps in `docs/automationexercise-gaps.md` (found on
-a real site; the quickest is the code prompt listing only the assertion forms a plan uses). Step 8 — docs/submission: `architecture.md` for Phase 2, rate limits, hardware in
-the usage evidence, exports, rebuild and try the Docker images.
+The project is feature-complete. `architecture.md` describes the final design, with "Rate limits",
+"What changed since Phase 1", "Design decisions" and "Limitations" (the automationexercise.com gap
+list was folded into it and deleted; it is in git history, commit `3c8f1c6`). Tests across several
+pages are out of scope by decision (one page per plan). Left: rehearse and record the demo on the
+practice site (including a version diff and a restore), export the submission evidence from `data/`
+(with the hardware named next to the usage log), and rebuild and try the Docker images.
