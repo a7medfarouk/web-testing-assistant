@@ -10,6 +10,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from chromium_check import chromium_launches
 
 from runner import executor as tr
 
@@ -79,12 +80,8 @@ def test_parse_report_and_artifacts(tmp_path):
 
 # ---------- real runs (headless Chromium, local page) ----------
 
-def _chromium_installed():
-    path = Path(tr._browsers_path())
-    return path.is_dir() and any(p.name.startswith("chromium") for p in path.iterdir())
-
-
-browser = pytest.mark.skipif(not _chromium_installed(), reason="Playwright's Chromium isn't installed")
+browser = pytest.mark.skipif(not chromium_launches(), reason="Playwright's Chromium isn't installed "
+                                                          "(uv run playwright install chromium)")
 
 PAGE = b"""<!doctype html><title>Practice Login</title>
 <input placeholder="Username"><button onclick="alert('validation failed')">Login</button>"""

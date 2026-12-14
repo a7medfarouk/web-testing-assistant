@@ -34,6 +34,21 @@ DETAILS_LIMIT = 8000
 OUTPUT_LIMIT = 4000
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,80}")
+
+# Files an upload step can send, written into every run folder (the tests run there, so
+# set_input_files("sample.txt") finds them). The only files a test can upload: the code
+# checks allow no other name. Keep in step with backend/plan_design.py UPLOAD_FILES.
+SAMPLE_FILES = {
+    "sample.txt": b"Sample upload from the Web Testing Assistant.\n",
+    # 1x1 transparent PNG
+    "sample.png": base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg=="),
+    # smallest valid one-page PDF
+    "sample.pdf": (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+                   b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+                   b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\n"
+                   b"trailer<</Root 1 0 R>>\n%%EOF\n"),
+}
 HOST = re.compile(r"[a-z0-9.-]{1,253}|\[[0-9a-f:.]+\]")
 
 # The conftest.py written into every run folder. {host} is the approved target's host.
@@ -58,6 +73,8 @@ def _allowed(url):
 
 
 def pytest_configure(config):
+    # an expected result without its own wait (timeout_s) waits this long:
+    # backend/plan_design.py DEFAULT_TIMEOUT_S
     expect.set_options(timeout=5_000)
 
 
@@ -187,6 +204,8 @@ def run_tests(page_object, module, tests, target_url, selected=None, timeout_s=1
         (folder / TESTS_FILE).write_text(tests, encoding="utf-8")
         (folder / "conftest.py").write_text(CONFTEST.format(host=host), encoding="utf-8")
         (folder / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")  # rootdir = this folder
+        for name, data in SAMPLE_FILES.items():
+            (folder / name).write_bytes(data)
 
         targets = [f"{TESTS_FILE}::{name}" for name in selected] if selected else [TESTS_FILE]
         command = [sys.executable, "-I", "-m", "pytest", "-p", "no:cacheprovider", "-q",

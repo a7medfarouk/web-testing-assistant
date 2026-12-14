@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
+from chromium_check import chromium_launches
 from fastapi.testclient import TestClient
 
 from backend import codegen, db, main, maintenance, plan_design
@@ -161,6 +162,19 @@ def test_a_repair_changes_only_the_locator_lines():
     assert '        self.sign_in_button = page.get_by_role("button", name="Continue", exact=True)' in repaired
     assert "# element #1 · <input> User name · role · unique, stable" in repaired
     assert [c["prop"] for c in changes] == ["username_input", "sign_in_button"]
+
+
+def test_a_repaired_pattern_locator_brings_its_import():
+    cases = plan()
+    source, meta = codegen.build_page_object(cases, scan(1), "v1", 1, 1)
+    assert "import re" not in source
+    ids = maintenance.id_map(scan(1), scan(2), {1: 2, 2: 3, 4: 4, 5: 5})
+    new = {e["id"]: e for e in maintenance.renumber(scan(2), ids)["elements"]}
+    new[4]["locators"] = [{"strategy": "role", "code": 'get_by_role("button", name=re.compile("^\\\\W*Continue$"))',
+                           "match_count": 1, "unique": True, "stable": True}]
+    repaired, _ = maintenance.repair_page_object(source, meta["names"], {4: new[4]})
+    assert "\nimport re\n\nfrom playwright.sync_api import Page" in repaired
+    compile(repaired, "page_object.py", "exec")
 
 
 def test_text_checks_on_a_changed_element_are_flagged_not_changed():
@@ -338,13 +352,8 @@ def test_frontend_has_the_maintain_tab(client):
 
 # ---------- the practice site itself, scanned with a real browser ----------
 
-def _chromium_installed():
-    from runner.executor import _browsers_path
-    path = Path(_browsers_path())
-    return path.is_dir() and any(p.name.startswith("chromium") for p in path.iterdir())
-
-
-@pytest.mark.skipif(not _chromium_installed(), reason="Playwright's Chromium isn't installed")
+@pytest.mark.skipif(not chromium_launches(), reason="Playwright's Chromium isn't installed "
+                                                 "(uv run playwright install chromium)")
 def test_the_practice_site_scans_as_designed():
     import uvicorn
     from practice import server as practice

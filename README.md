@@ -84,9 +84,10 @@ While the model works, each screen shows its progress: the stage (e.g. "Fixing t
 
 ## What the inspection returns
 
-For each interactive element (links, buttons, inputs, selects, textareas, ARIA widgets, open shadow DOM):
+For each interactive element (links, buttons, inputs, selects, textareas, ARIA widgets, open shadow DOM, and script-driven elements with `onclick`, `tabindex` or a pointer cursor, such as an `<a>` with no `href`):
 
-- tag, visible text, label, key attributes, visibility and enabled state, parent form
+- tag, visible text (icon-font characters removed), label, key attributes, visibility and enabled state, parent form
+- how a script-driven element was found (`found_by`, shown as **clickable?**), and whether it sits in a hidden area such as a hover overlay (`clipped`, shown as **inside a hidden area**)
 - candidate Playwright locators, best first. Each one is run against the live page and marked `unique` (matches exactly one element) and `stable` (not position-based)
 - page-level warnings: HTTP errors, iframes not inspected, truncated element lists
 
@@ -99,6 +100,7 @@ After an inspection, open **Plan** in the stage bar:
 1. Check the goal and add any requirements you know (e.g. "a wrong password shows an alert saying validation failed").
 2. **Design tests**: the local model suggests up to 6 cases using only the inspected elements, and asks questions where the expected behaviour isn't clear.
 3. Answer or dismiss the questions, edit the cases, and **Confirm** the model's assumptions (yellow); **Undo** takes a confirmation back. Use **Refine plan** to send your answers and edits back to the model (what you confirmed stays confirmed), **Save changes** to keep your edits, or **Discard changes** to go back to the last saved version.
+   Steps use 13 actions (fill, type, clear, press, select, upload a sample file, click, double-click, hover, check, uncheck, focus, blur). Expected results use 25 checks: state (visible, enabled, checked, focused, …), content (text, value, attribute, CSS class), the browser's own validation message, the page's URL, title and text, and browser alerts. Each expected result can **wait up to N seconds** (default 5, at most 60). Details: [`docs/phase2-gaps-inspector-and-plan-options.md`](docs/phase2-gaps-inspector-and-plan-options.md).
 4. **Approve plan (G1)** once nothing is red or yellow. Every save is a new version, and editing an approved plan makes a new draft.
 
 Details: [`docs/phase2-step2-test-design.md`](docs/phase2-step2-test-design.md).

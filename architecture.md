@@ -80,10 +80,10 @@ The backend never touches the target page. It only talks to the runner, the mode
 
 ## What the inspection contains
 
-For every interactive element (links, buttons, inputs, selects, textareas, elements with ARIA roles, open shadow DOM):
+For every interactive element (links, buttons, inputs, selects, textareas, elements with ARIA roles, open shadow DOM, and script-driven elements found by `onclick`, `tabindex` or a pointer cursor, recorded in `found_by`):
 
 - tag, visible text, label, and key attributes
-- visible / enabled state and the form it belongs to
+- visible / enabled state and the form it belongs to, and `clipped` when it lies outside an area that hides overflow (e.g. a hover overlay)
 - candidate Playwright locators, best first. Each one shows how many elements it matched on the page (`match_count`), whether it is `unique` (matches exactly one) and whether it is `stable` (not based on position)
 
 The report also has the page title, final URL, HTTP status, browser version, scan time and warnings (iframes not inspected, list truncated, HTTP error). All of it is observed on the page, nothing is guessed.
@@ -104,7 +104,7 @@ The report also has the page title, final URL, HTTP status, browser version, sca
   - the page object's URL is the inspected page;
   - tests use only the page object's members, with no `page.*`, locators, try/except or skips;
   - **intent:** one test per approved case, the approved steps in order with their values, and every approved expected result asserted with its approved value. A weakened, reversed or removed assertion is an error, which is how the "don't weaken assertions" rule is enforced.
-- **Test plans (Phase 2):** every plan version, from the model or the tester, is checked in plain code against the saved inspection: element ids must exist and have a unique locator, actions and checks come from fixed lists, each case needs steps and checkable expected results. Every expected result has a `basis` (`observed`, `requirement` or `assumption`). The model's guesses, its open questions and its assumed business rules must be confirmed, answered or dismissed by the tester before approval. Where the model claims a basis it can't have (a "requirement" when none was given, an "observed" alert), the backend turns it into an assumption.
+- **Test plans (Phase 2):** every plan version, from the model or the tester, is checked in plain code against the saved inspection: element ids must exist and have a unique locator, actions (13) and checks (25) come from fixed lists, each action must fit its element (an upload only on a file input), each case needs steps and checkable expected results, and a wait ("up to N s", 1–60) is the only way to give a result more time. See `docs/phase2-gaps-inspector-and-plan-options.md`. Every expected result has a `basis` (`observed`, `requirement` or `assumption`). The model's guesses, its open questions and its assumed business rules must be confirmed, answered or dismissed by the tester before approval. Where the model claims a basis it can't have (a "requirement" when none was given, an "observed" alert), the backend turns it into an assumption.
 
 ## Approval points
 

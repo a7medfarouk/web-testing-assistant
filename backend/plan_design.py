@@ -13,33 +13,78 @@ A plan is stored as JSON in the `plan` versions of backend/db.py:
         "id": "TC1", "title": "...",
         "steps":    [{"action": "fill", "element_id": 2, "value": "x"}],
         "expected": [{"check": "alert_text", "element_id": null, "value": "...",
-                      "basis": "requirement", "confirmed": false}],
+                      "basis": "requirement", "confirmed": false,
+                      "timeout_s": 15,          # optional: wait up to 15 s (default 5)
+                      "attribute": "href"}],    # only for the 'attribute' check
         "assumptions": [{"text": "...", "confirmed": false}]
       }]
     }
 """
 import json
+import re
 
 from backend import model_client, progress
 from backend.model_client import KEY_ATTRIBUTES, ModelError
 
 MAX_CASES = 6
+DATA_ID = re.compile(r"data-[a-z0-9_-]*id", re.I)  # data-product-id="1"
 
-# Actions a step can take. True = the step needs a value (text to type, option, key).
-ACTIONS = {"fill": True, "click": False, "check": False, "uncheck": False, "select": True, "press": True}
+# Actions a step can take. True = the step needs a value (text to type, option, key, file).
+# Keep in sync with frontend/plan.js (ACTIONS, ACTION_NEEDS_VALUE).
+ACTIONS = {
+    "fill": True, "type": True, "clear": False,
+    "click": False, "double_click": False, "hover": False,
+    "check": False, "uncheck": False, "select": True, "press": True,
+    "focus": False, "blur": False, "upload": True,
+}
+# Files an upload step may use. The runner writes them into each run's own folder
+# (runner/executor.py SAMPLE_FILES), so no file of the host is ever uploaded.
+UPLOAD_FILES = ("sample.txt", "sample.png", "sample.pdf")
 
 # Expected-result checks: (needs an inspected element, needs a value).
-# Each one maps to one Playwright `expect` in Step 3.
+# Each one maps to one Playwright `expect` (codegen.ASSERTIONS). Keep in sync with
+# frontend/plan.js (CHECKS).
 CHECKS = {
+    # element state
     "visible": (True, False),
     "hidden": (True, False),
+    "enabled": (True, False),
+    "disabled": (True, False),
+    "checked": (True, False),
+    "unchecked": (True, False),
+    "editable": (True, False),
+    "read_only": (True, False),
+    "focused": (True, False),
+    "empty": (True, False),
+    # element content
     "element_text": (True, True),
+    "element_text_is": (True, True),
+    "element_text_absent": (True, True),
     "element_value": (True, True),
+    "attribute": (True, True),
+    "has_class": (True, True),
+    # the browser's own form validation (required, type=email, pattern, ...)
+    "invalid": (True, False),
+    "validation_message": (True, True),
+    # the page
     "url_contains": (False, True),
+    "url_is": (False, True),
     "title_contains": (False, True),
+    "title_is": (False, True),
     "page_text": (False, True),
+    "page_text_absent": (False, True),
     "alert_text": (False, True),
 }
+# A check whose empty value is still a real check: element_value "" = the field is empty,
+# attribute "" = the attribute is there with an empty value.
+EMPTY_VALUE_OK = {"element_value", "attribute"}
+
+# How long an expected result may take to come true. Without timeout_s, Playwright waits
+# up to DEFAULT_TIMEOUT_S (the runner's setting); with it, up to timeout_s.
+DEFAULT_TIMEOUT_S = 5
+MAX_TIMEOUT_S = 60
+MAX_CASE_WAIT_S = 60  # a case whose waits add up to more gets a warning
+ATTRIBUTE_NAME = re.compile(r"[A-Za-z_:][-A-Za-z0-9_:.]{0,60}")
 
 # Where an expected result comes from. Only "assumption" needs the tester's confirmation.
 BASES = ("observed", "requirement", "assumption")
@@ -66,12 +111,23 @@ SYSTEM_PROMPT = (
 )
 
 CHECK_HELP = (
-    "Steps: action is one of fill, click, check, uncheck, select, press. "
-    "fill/select/press need a value (press: a key name such as Enter).\n"
-    "Expected checks: visible, hidden (element must exist on the page); "
-    "element_text, element_value (element + value); "
-    "url_contains, title_contains, page_text, alert_text (value only, element_id null). "
-    "Use page_text or alert_text for messages that only appear after an action."
+    "Step actions: fill (replace the text), type (type key by key, for autocomplete), clear, "
+    "click, double_click, hover (move the mouse over it, e.g. to open a menu), check, uncheck, "
+    "select (an option), press (a key name such as Enter), focus, blur (leave the field), "
+    f"upload (value: one of {', '.join(UPLOAD_FILES)}). fill, type, select, press and upload "
+    "need a value.\n"
+    "Expected checks on an element (element_id required): visible, hidden, enabled, disabled, "
+    "checked, unchecked, editable, read_only, focused, empty (no value); element_text "
+    "(contains the value), element_text_is (exactly the value), element_text_absent (does not "
+    "contain it), element_value (a field's value), attribute (set 'attribute' to the attribute "
+    "name, value = its value), has_class (a CSS class), invalid (the browser rejects the field, "
+    "e.g. a required field left empty; no value), validation_message (the browser's own "
+    "message for the field).\n"
+    "Expected checks on the page (element_id null): url_contains, url_is, title_contains, "
+    "title_is, page_text, page_text_absent, alert_text (a browser dialog only, not a box in "
+    "the page). Use page_text or alert_text for messages that only appear after an action.\n"
+    f"timeout_s: leave it out (checks wait up to {DEFAULT_TIMEOUT_S} s). Set it only when the "
+    f"requirements say the result takes longer, at most {MAX_TIMEOUT_S}."
 )
 
 
@@ -92,6 +148,8 @@ def response_schema():
             "check": {"type": "string", "enum": list(CHECKS)},
             "element_id": {"type": ["integer", "null"]},
             "value": {"type": "string"},
+            "attribute": {"type": "string"},
+            "timeout_s": {"type": "integer"},
             "basis": {"type": "string", "enum": list(BASES)},
         },
         "required": ["check", "basis"],
@@ -139,10 +197,15 @@ def element_for_prompt(element):
         "tag": element["tag"],
         "text": element.get("text", ""),
         "label": element.get("label", ""),
-        "attributes": {k: v for k, v in element.get("attributes", {}).items() if k in KEY_ATTRIBUTES},
+        # data-*id attributes (data-product-id) tell repeated items apart
+        "attributes": {k: v for k, v in element.get("attributes", {}).items()
+                       if k in KEY_ATTRIBUTES or DATA_ID.fullmatch(k)},
         "visible": element.get("visible", True),
         "enabled": element.get("enabled", True),
         "unique_locator": loc["code"] if loc else None,
+        # only when set, to keep the prompt short
+        **({"hidden_until_shown": True} if element.get("clipped") else {}),
+        **({"clickable_by_script": True} if element.get("found_by") else {}),
     }
 
 
@@ -244,6 +307,38 @@ def _text(value):
     return "" if value is None else str(value).strip()
 
 
+def _timeout_or_none(value):
+    """timeout_s as given: None when not set (or 0, the model's way of saying "none"),
+    an int when it is one, else the text, so validation can show it."""
+    if value is None or isinstance(value, bool) or value == "" or value == 0:
+        return None
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip()) or None
+    return value
+
+
+def expected_key(exp):
+    """What an expected result checks: (check, element id, value, attribute, timeout_s), with
+    None where the check doesn't use the field. Two results with equal keys check the same."""
+    needs_element, needs_value = CHECKS.get(exp.get("check"), (True, True))
+    timeout = exp.get("timeout_s") or None
+    return (exp.get("check"), exp.get("element_id") if needs_element else None,
+            exp.get("value") if needs_value else None,
+            exp.get("attribute") if exp.get("check") == "attribute" else None,
+            None if timeout == DEFAULT_TIMEOUT_S else timeout)  # the default wait is no wait
+
+
+def describe_expected(key):
+    """'element_text on element #3 = 'Welcome' (waits up to 15 s)' from an expected_key."""
+    check, element_id, value, attribute, timeout = key
+    return (check + (f" on element #{element_id}" if element_id is not None else "")
+            + (f" [{attribute}]" if attribute is not None else "")
+            + (f" = {value!r}" if value is not None else "")
+            + (f" (waits up to {timeout} s)" if timeout else ""))
+
+
 def _assumption(item):
     if isinstance(item, dict):
         return {"text": _text(item.get("text")), "confirmed": bool(item.get("confirmed"))}
@@ -264,13 +359,21 @@ def normalize_case(case, index):
     expected = []
     for e in case.get("expected") or []:
         e = e if isinstance(e, dict) else {}
-        expected.append({
-            "check": _text(e.get("check")).lower(),
+        check = _text(e.get("check")).lower()
+        item = {
+            "check": check,
             "element_id": _int_or_none(e.get("element_id")),
             "value": _text(e.get("value")),
             "basis": _text(e.get("basis")).lower() or "assumption",
             "confirmed": bool(e.get("confirmed")),
-        })
+        }
+        # optional fields are stored only when set, so older plans keep their exact shape
+        if check == "attribute" or _text(e.get("attribute")):
+            item["attribute"] = _text(e.get("attribute"))
+        timeout = _timeout_or_none(e.get("timeout_s"))
+        if timeout is not None:
+            item["timeout_s"] = timeout
+        expected.append(item)
     return {
         "id": _text(case.get("id")) or f"TC{index}",
         "title": _text(case.get("title")),
@@ -356,7 +459,8 @@ def keep_confirmations(plan, base):
 
 
 def _result_key(exp):
-    return (_text(exp.get("check")).lower(), _int_or_none(exp.get("element_id")), _plain(_text(exp.get("value"))))
+    return (_text(exp.get("check")).lower(), _int_or_none(exp.get("element_id")), _plain(_text(exp.get("value"))),
+            _text(exp.get("attribute")), _timeout_or_none(exp.get("timeout_s")))
 
 
 def downgrade_unfounded_bases(plan):
@@ -395,14 +499,14 @@ def _problem(level, message, case=None, where=None):
 
 
 def _check_element(element_id, elements, case_id, where, problems):
-    """Problems for one element reference. Returns nothing."""
+    """Problems for one element reference. True when the element is in the inspection."""
     if element_id is None:
         problems.append(_problem(ERROR, "No element chosen.", case_id, where))
-        return
+        return False
     element = elements.get(element_id)
     if element is None:
         problems.append(_problem(ERROR, f"Element #{element_id} is not in the inspection.", case_id, where))
-        return
+        return False
     loc = unique_locator(element)
     if loc is None:
         problems.append(_problem(
@@ -414,8 +518,59 @@ def _check_element(element_id, elements, case_id, where, problems):
             case_id, where))
     if not element.get("visible", True):
         problems.append(_problem(WARNING, f"{describe_element(element)} was hidden when inspected.", case_id, where))
+    elif element.get("clipped"):
+        problems.append(_problem(WARNING, f"{describe_element(element)} was inside a hidden area when inspected "
+                                          "(e.g. shown on hover): a step may need to reveal it first.",
+                                 case_id, where))
     if not element.get("enabled", True):
         problems.append(_problem(WARNING, f"{describe_element(element)} was disabled when inspected.", case_id, where))
+    return True
+
+
+# What kind of element an action or check works on, from what the inspection observed.
+def _kind(element):
+    tag, attrs = element.get("tag"), element.get("attributes", {})
+    role = (attrs.get("role") or "").split(" ")[0].lower()
+    input_type = (attrs.get("type") or "text").lower()
+    if tag == "input" and input_type == "file":
+        return "file"
+    if (tag == "input" and input_type in ("checkbox", "radio")) or role in ("checkbox", "radio", "switch"):
+        return "toggle"
+    if tag == "select" or role in ("combobox", "listbox"):
+        return "select"
+    if (tag == "input" and input_type not in ("submit", "button", "reset", "image", "hidden")) \
+            or tag == "textarea" or role in ("textbox", "searchbox") or "contenteditable" in attrs:
+        return "field"
+    return "other"
+
+
+# action or check → (kinds it works on, message when it doesn't fit)
+FITS = {
+    "upload": ({"file"}, "an upload needs a file input (<input type=file>)"),
+    "check": ({"toggle"}, "check works on checkboxes, radio buttons and switches"),
+    "uncheck": ({"toggle"}, "uncheck works on checkboxes and switches"),
+    "checked": ({"toggle"}, "checked works on checkboxes, radio buttons and switches"),
+    "unchecked": ({"toggle"}, "unchecked works on checkboxes, radio buttons and switches"),
+    "select": ({"select"}, "select works on drop-down lists"),
+    "fill": ({"field"}, "fill works on text fields"),
+    "type": ({"field"}, "type works on text fields"),
+    "clear": ({"field"}, "clear works on text fields"),
+    "element_value": ({"field", "select", "toggle", "file"}, "element_value reads a form field's value"),
+    "editable": ({"field", "select", "toggle"}, "editable is about form fields"),
+    "read_only": ({"field", "select", "toggle"}, "read_only is about form fields"),
+    "invalid": ({"field", "select", "toggle", "file"}, "the browser only validates form fields"),
+    "validation_message": ({"field", "select", "toggle", "file"}, "the browser only validates form fields"),
+}
+
+
+def _check_fit(name, element, case_id, where, problems):
+    """An action or check on an element it can't work on: an error for upload (it always fails),
+    else a warning (the inspection may not show everything, e.g. a styled custom checkbox)."""
+    kinds, message = FITS.get(name, (None, None))
+    if kinds is None or _kind(element) in kinds:
+        return
+    level = ERROR if name == "upload" else WARNING
+    problems.append(_problem(level, f"{describe_element(element)}: {message}.", case_id, where))
 
 
 def validate_plan(plan, inspection):
@@ -454,11 +609,15 @@ def validate_plan(plan, inspection):
                 problems.append(_problem(ERROR, f"Unknown action '{action}'.", cid, where))
             elif ACTIONS[action] and not _text(step.get("value")):
                 if action == "fill":  # filling "" clears the field: fine for empty-field tests
-                    problems.append(_problem(WARNING, "Fills an empty value (the field is left empty).",
-                                             cid, where))
+                    problems.append(_problem(WARNING, "Fills an empty value (the field is left empty). "
+                                                      "'clear' says the same more plainly.", cid, where))
                 else:
                     problems.append(_problem(ERROR, f"'{action}' needs a value.", cid, where))
-            _check_element(step.get("element_id"), elements, cid, where, problems)
+            elif action == "upload" and _text(step.get("value")) not in UPLOAD_FILES:
+                problems.append(_problem(ERROR, f"An upload uses one of the runner's sample files: "
+                                                f"{', '.join(UPLOAD_FILES)}.", cid, where))
+            if _check_element(step.get("element_id"), elements, cid, where, problems):
+                _check_fit(action, elements[step["element_id"]], cid, where, problems)
 
         expected = case.get("expected") or []
         if not expected:
@@ -470,18 +629,34 @@ def validate_plan(plan, inspection):
                 problems.append(_problem(ERROR, f"Unknown check '{check}'.", cid, where))
             else:
                 needs_element, needs_value = CHECKS[check]
-                if needs_element:
-                    _check_element(exp.get("element_id"), elements, cid, where, problems)
+                if needs_element and _check_element(exp.get("element_id"), elements, cid, where,
+                                                    problems):
+                    _check_fit(check, elements[exp["element_id"]], cid, where, problems)
                 # An empty element_value is a real check ("the field is empty"); an empty
                 # text to look for would match anything.
-                if needs_value and not _text(exp.get("value")) and check != "element_value":
+                if needs_value and not _text(exp.get("value")) and check not in EMPTY_VALUE_OK:
                     problems.append(_problem(ERROR, f"'{check}' needs a value.", cid, where))
+                if check == "attribute" and not ATTRIBUTE_NAME.fullmatch(_text(exp.get("attribute"))):
+                    problems.append(_problem(ERROR, "'attribute' needs the attribute's name "
+                                                    "(e.g. href, aria-expanded).", cid, where))
+            timeout = exp.get("timeout_s")
+            if timeout is not None:
+                if not isinstance(timeout, int) or isinstance(timeout, bool) \
+                        or not 1 <= timeout <= MAX_TIMEOUT_S:
+                    problems.append(_problem(ERROR, f"The wait must be a whole number of seconds from 1 "
+                                                    f"to {MAX_TIMEOUT_S}.", cid, where))
             basis = exp.get("basis")
             if basis not in BASES:
                 problems.append(_problem(ERROR, f"Unknown basis '{basis}'.", cid, where))
             elif basis == "assumption" and not exp.get("confirmed"):
                 problems.append(_problem(CONFIRM, "This expected result is an assumption: confirm or change it.",
                                          cid, where))
+
+        waits = sum(e.get("timeout_s") if isinstance(e.get("timeout_s"), int) else DEFAULT_TIMEOUT_S
+                    for e in expected)
+        if waits > MAX_CASE_WAIT_S and any(isinstance(e.get("timeout_s"), int) for e in expected):
+            problems.append(_problem(WARNING, f"If every expected result waited as long as it may, this "
+                                              f"case would take {waits} s.", cid, "expected"))
 
         for n, a in enumerate(case.get("assumptions") or [], start=1):
             if not a.get("confirmed"):

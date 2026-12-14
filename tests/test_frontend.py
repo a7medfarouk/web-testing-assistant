@@ -47,3 +47,26 @@ def test_frontend_files_are_revalidated_on_every_load():
         assert response.headers["cache-control"] == "no-cache"
     etag = client.get("/run.js").headers["etag"]
     assert client.get("/run.js", headers={"If-None-Match": etag}).status_code == 304
+
+
+def test_plan_editor_lists_match_the_backend():
+    """frontend/plan.js repeats the plan constants of backend/plan_design.py (CLAUDE.md)."""
+    import json
+
+    from backend import plan_design as pd
+
+    js = (FRONTEND / "plan.js").read_text(encoding="utf-8")
+    block = lambda name: js.split(f"const {name} = ")[1].split("\n];")[0]
+    assert sorted(re.findall(r'^\s+\["(\w+)", "', block("ACTION_GROUPS"), re.M)) == sorted(pd.ACTIONS)
+    needs = re.search(r"const ACTION_NEEDS_VALUE = \{([^}]*)\}", js).group(1)
+    assert sorted(re.findall(r"(\w+): true", needs)) == sorted(a for a, v in pd.ACTIONS.items() if v)
+    checks = re.search(r"const CHECKS = \{(.*?)\n\};", js, re.S).group(1)
+    found = {name: [a == "true", b == "true"]
+             for name, a, b in re.findall(r"(\w+): \[(true|false), (true|false)\]", checks)}
+    assert found == {k: list(v) for k, v in pd.CHECKS.items()}
+    grouped = re.findall(r'^\s+\["(\w+)", "', block("CHECK_GROUPS"), re.M)
+    assert sorted(grouped) == sorted(pd.CHECKS)
+    assert json.loads(re.search(r"const UPLOAD_FILES = (\[.*?\]);", js).group(1)) == list(pd.UPLOAD_FILES)
+    assert json.loads(re.search(r"const BASES = (\[.*?\]);", js).group(1)) == list(pd.BASES)
+    assert int(re.search(r"const DEFAULT_WAIT_S = (\d+);", js).group(1)) == pd.DEFAULT_TIMEOUT_S
+    assert int(re.search(r"const MAX_WAIT_S = (\d+);", js).group(1)) == pd.MAX_TIMEOUT_S

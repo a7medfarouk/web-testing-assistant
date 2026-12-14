@@ -47,7 +47,10 @@ LOCATORS_EXPLANATION = {
             "accessible name), label (form label text), placeholder, text (visible text, "
             "only for elements with no ARIA role), css_id (id attribute), css_data_test / "
             "css_data_cy / css_data_qa (other test attributes), css_name (name attribute), "
-            "css_href (link target), css_path (position in the page, last resort)."
+            "css_data_id (data-*id attribute, e.g. data-product-id), css_scoped (attributes "
+            "and meaningful classes inside ancestor classes, for repeated items such as "
+            "product cards), css_href (link target), css_path (position in the page, last "
+            "resort)."
         ),
         "code": "The Playwright (Python) call that builds the locator, e.g. page.<code>.",
         "match_count": "How many elements on the WHOLE page this locator matched when scanned.",
@@ -63,6 +66,17 @@ LOCATORS_EXPLANATION = {
             "elements can break it or make it point at the wrong element."
         ),
     },
+    "found_by": (
+        "Set on elements that are clickable without being a button, link or form field "
+        "(e.g. an <a> without href whose click is handled by a script): 'onclick' "
+        "(onclick attribute), 'tabindex', or 'pointer_cursor' (the mouse pointer turns into "
+        "a hand). A sign, not proof: check that the element really does something."
+    ),
+    "clipped": (
+        "true when the element has a size but lies outside an area that cuts off what "
+        "doesn't fit (overflow: hidden), so it can't be seen yet, e.g. an overlay or menu that "
+        "opens on hover. Playwright still counts it as visible."
+    ),
     "how_to_choose": (
         "Prefer the first locator with unique=true and stable=true. If only a stable=false "
         "locator is unique, treat it as fragile and ask the tester to confirm."
@@ -88,17 +102,113 @@ COLLECT_JS = r"""
                   'maxlength', 'min', 'max', 'target', 'aria-disabled',
                   'aria-checked', 'aria-expanded'];
 
-  const norm = (s, n = textLimit) => (s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+  // Icon fonts put private-use characters into the text (e.g. "\ue8f8 Products"): not words.
+  const ICON_CHARS = /[\ue000-\uf8ff]/g;
+  const norm = (s, n = textLimit) =>
+    (s || '').replace(ICON_CHARS, '').replace(/\s+/g, ' ').trim().slice(0, n);
+  const hasIcons = (s) => /[\ue000-\uf8ff]/.test(s || '');
+
+  // Elements that work as buttons without saying so: <a> with no href, or a <div>/<li> with a
+  // click handler added by script. The DOM doesn't show script handlers, so these signs are
+  // used instead: an onclick attribute, a tabindex, or the pointer cursor (only on the
+  // outermost element that has it, because children inherit the cursor). Elements that hold a
+  // real control are skipped: the control itself is collected.
+  const NOT_CLICKABLE = new Set(['HTML', 'BODY', 'LABEL', 'OPTION', 'OPTGROUP', 'SCRIPT',
+                                 'STYLE', 'HEAD', 'TITLE', 'META', 'LINK', 'NOSCRIPT']);
+  const clickableHint = (el) => {
+    if (NOT_CLICKABLE.has(el.tagName)) return null;
+    let hint = null;
+    if (el.hasAttribute('onclick')) hint = 'onclick';
+    else if (el.hasAttribute('tabindex') && Number(el.getAttribute('tabindex')) >= 0) hint = 'tabindex';
+    else if (getComputedStyle(el).cursor === 'pointer') {
+      const parent = el.parentElement;
+      if (!parent || getComputedStyle(parent).cursor !== 'pointer') hint = 'pointer_cursor';
+    }
+    if (hint && el.querySelector(selector)) return null;
+    return hint;
+  };
 
   // Collect matching elements in page order. Also looks inside open shadow roots
-  // (querySelectorAll cannot).
+  // (querySelectorAll cannot). `inside`: an ancestor was already collected, so a hint on
+  // this element is just the ancestor's clickable area.
   const found = [];
-  const visit = (node) => {
-    if (node.nodeType === 1 && node.matches(selector)) found.push(node);
-    if (node.shadowRoot) for (const c of node.shadowRoot.children) visit(c);
-    for (const c of node.children) visit(c);
+  const hints = new Map();
+  const visit = (node, inside) => {
+    let taken = inside;
+    if (node.nodeType === 1) {
+      if (node.matches(selector)) {
+        found.push(node);
+        taken = true;
+      } else if (!inside) {
+        const hint = clickableHint(node);
+        if (hint) {
+          found.push(node);
+          hints.set(node, hint);
+          taken = true;
+        }
+      }
+    }
+    if (node.shadowRoot) for (const c of node.shadowRoot.children) visit(c, taken);
+    for (const c of node.children) visit(c, taken);
   };
-  visit(root);
+  visit(root, false);
+
+  // Classes that say what something IS (add-to-cart, productinfo), not how it looks or what
+  // state it is in (btn, col-sm-4, active), and not generated names (css-1x2y3z).
+  const LOOK_OR_STATE = /^(btn(-[a-z]+)*|col(-[a-z0-9]+)*|row|container(-fluid)?|clearfix|pull-(left|right)|float-[a-z]+|text-[a-z]+|bg-[a-z]+|d-[a-z-]+|[mp][trblxy]?-\d+|padding-[a-z]+|active|show|open|in|fade|collapse|collapsed|hover|focus|selected|disabled|hidden|visible|ng-[a-z-]+|is-[a-z-]+|has-[a-z-]+)$/i;
+  const meaningfulClasses = (el) => [...el.classList].filter(c =>
+    /^[a-z][a-z0-9_-]{1,40}$/i.test(c) && !LOOK_OR_STATE.test(c) && !/\d{3,}|^css-|^sc-/.test(c));
+  const cssEscape = (c) => (window.CSS && CSS.escape) ? CSS.escape(c) : c;
+
+  // A short CSS selector made of attributes and meaningful classes that matches only this
+  // element, or null. Tries the element's own data-*id attributes and classes, then scopes
+  // them with one or two ancestor classes (e.g. ".features_items .productinfo
+  // [data-product-id="1"]"). Used for repeated items such as product cards.
+  const scopedCss = (el, dataIds) => {
+    if (el.getRootNode() !== document) return null;
+    const tag = el.tagName.toLowerCase();
+    const bases = Object.entries(dataIds).map(([n, v]) => `${tag}[${n}=${quoteAttr(v)}]`)
+      .concat(meaningfulClasses(el).slice(0, 3).map(c => `${tag}.${cssEscape(c)}`));
+    if (!bases.length) return null;
+    const scopes = [];
+    for (let a = el.parentElement; a && a !== document.body && scopes.length < 8; a = a.parentElement) {
+      for (const c of meaningfulClasses(a).slice(0, 2)) scopes.push('.' + cssEscape(c));
+    }
+    const only = (css) => {
+      try {
+        const m = document.querySelectorAll(css);
+        return m.length === 1 && m[0] === el;
+      } catch (e) {
+        return false;
+      }
+    };
+    for (const base of bases) {
+      if (only(base)) return base;
+      for (const s of scopes) if (only(`${s} ${base}`)) return `${s} ${base}`;
+      for (let far = 1; far < scopes.length; far++) {
+        for (let near = 0; near < far; near++) {
+          const css = `${scopes[far]} ${scopes[near]} ${base}`;
+          if (only(css)) return css;
+        }
+      }
+    }
+    return null;
+  };
+
+  // Hidden on screen although it has a box: it lies wholly outside an ancestor that cuts off
+  // its content (overflow other than visible), e.g. a hover overlay pushed out of its card.
+  // Playwright still counts it as visible.
+  const clipped = (el) => {
+    const e = el.getBoundingClientRect();
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      const r = a.getBoundingClientRect();
+      const overlaps = e.right > r.left && e.left < r.right && e.bottom > r.top && e.top < r.bottom;
+      if (!overlaps) return true;
+    }
+    return false;
+  };
 
   // Text of a <label> without the text of the controls inside it
   // (a label wrapping a <select> would otherwise include every option).
@@ -169,6 +279,15 @@ COLLECT_JS = r"""
           && el.hasAttribute('value')) {
         attrs.value = el.getAttribute('value').slice(0, 300);
       }
+      // data-*id attributes (data-product-id="1") identify repeated items
+      const dataIds = {};
+      for (const a of el.attributes) {
+        if (/^data-[a-z0-9_-]*id$/i.test(a.name) && a.name !== 'data-testid' && a.value
+            && Object.keys(dataIds).length < 3) {
+          dataIds[a.name] = a.value.slice(0, 100);
+        }
+      }
+      Object.assign(attrs, dataIds);
       const form = el.closest('form');
       const out = {
         tag: el.tagName.toLowerCase(),
@@ -181,6 +300,7 @@ COLLECT_JS = r"""
         enabled: !el.matches(':disabled') && el.getAttribute('aria-disabled') !== 'true',
         form: form ? (form.id || form.getAttribute('name') || 'form') : null,
         css_path: cssPath(el),
+        scoped_css: scopedCss(el, dataIds),
         // position on the page (not the viewport), used to draw boxes on the screenshot
         box: box.width > 0 && box.height > 0 ? {
           x: Math.round(box.left + window.scrollX), y: Math.round(box.top + window.scrollY),
@@ -194,6 +314,13 @@ COLLECT_JS = r"""
         out.options = [...el.options].slice(0, 50).map(o => norm(o.text, 60));
       }
       if (el.getRootNode() instanceof ShadowRoot) out.in_shadow_dom = true;
+      if (hints.has(el)) out.found_by = hints.get(el);
+      if (out.visible && clipped(el)) out.clipped = true;
+      // text with its icon characters, for an exact locator when the cleaned text isn't unique
+      if (!['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName) && !out.label
+          && hasIcons(el.innerText || el.textContent)) {
+        out.raw_text = (el.innerText || el.textContent).replace(/\s+/g, ' ').trim().slice(0, textLimit);
+      }
       return out;
     });
 
@@ -223,8 +350,8 @@ def guess_role(el):
     explicit = attrs.get("role", "").split(" ")[0].lower()
     if explicit:  # an explicit role="..." overrides the tag (e.g. <a role="button">)
         return explicit
-    if tag == "a":
-        return "link"
+    if tag == "a":  # an <a> without href has no role (Playwright and browsers agree)
+        return "link" if "href" in attrs else None
     if tag == "button":
         return "button"
     if tag == "select":
@@ -259,15 +386,42 @@ def build_locators(page, el):
 
     # Skip role locators for long names: the text was cut at TEXT_LIMIT characters,
     # so it would not match the element's real accessible name.
+    # Text with icon-font characters was cleaned ("\ue8f8 Products" → "Products"), so it can't
+    # match exactly: match it as a substring first (readable), then exactly with the icon
+    # character (precise, e.g. "Cart" when "View Cart" exists too). The counts below say
+    # which of them is unique.
+    raw = el.get("raw_text")
+    exact = not raw
+    exact_code = ", exact=True" if exact else ""
     role, name = guess_role(el), (el["label"] or el["text"])
     if role and name and len(name) < TEXT_LIMIT:
         options.append(
             (
                 "role",
-                f"get_by_role({q(role)}, name={q(name)}, exact=True)",
-                page.get_by_role(role, name=name, exact=True),
+                f"get_by_role({q(role)}, name={q(name)}{exact_code})",
+                page.get_by_role(role, name=name, exact=exact),
             )
         )
+        if raw and len(raw) < TEXT_LIMIT:
+            options.append(
+                (
+                    "role",
+                    f"get_by_role({q(role)}, name={q(raw)}, exact=True)",
+                    page.get_by_role(role, name=raw, exact=True),
+                )
+            )
+        elif exact and safe_count(page.get_by_role(role, name=name, exact=True)) == 0:
+            # The accessible name has more than the text shows, e.g. an icon drawn with CSS
+            # (::before) adds a private-use character: "\uf07a Cart". Allow anything that
+            # isn't a letter or digit before the text.
+            pattern = r"^\W*" + re.sub(r"([\\.^$|?*+()\[\]{}])", r"\\\1", name) + "$"
+            options.append(
+                (
+                    "role",
+                    f"get_by_role({q(role)}, name=re.compile({q(pattern)}))",
+                    page.get_by_role(role, name=re.compile(pattern)),
+                )
+            )
 
     if el["label"] and el["tag"] in ("input", "select", "textarea"):
         options.append(
@@ -293,8 +447,8 @@ def build_locators(page, el):
         options.append(
             (
                 "text",
-                f"get_by_text({q(el['text'])}, exact=True)",
-                page.get_by_text(el["text"], exact=True),
+                f"get_by_text({q(el['text'])}{exact_code})",
+                page.get_by_text(el["text"], exact=exact),
             )
         )
 
@@ -318,7 +472,21 @@ def build_locators(page, el):
         css = f"{el['tag']}[name={css_quote(attrs['name'])}]"
         options.append(("css_name", f"locator({q(css)})", page.locator(css)))
 
-    if el["tag"] == "a" and attrs.get("href"):
+    # data-product-id="1" and the like
+    for attr in sorted(a for a in attrs if re.fullmatch(r"data-[a-z0-9_-]*id", a, re.I)
+                       and a != "data-testid"):
+        css = f"{el['tag']}[{attr}={css_quote(attrs[attr])}]"
+        options.append(("css_data_id", f"locator({q(css)})", page.locator(css)))
+
+    # Attributes and meaningful classes scoped by ancestor classes, for repeated items
+    # (".features_items .productinfo a[data-product-id=\"1\"]"). Unique when found in the page.
+    if el.get("scoped_css") and all(el["scoped_css"] != f"{el['tag']}[{a}={css_quote(v)}]"
+                                    for a, v in attrs.items()):
+        css = el["scoped_css"]
+        options.append(("css_scoped", f"locator({q(css)})", page.locator(css)))
+
+    # javascript: links ("javascript:void();") all share one href, so it says nothing
+    if el["tag"] == "a" and attrs.get("href") and not attrs["href"].lower().startswith("javascript:"):
         css = f"a[href={css_quote(attrs['href'])}]"
         options.append(("css_href", f"locator({q(css)})", page.locator(css)))
 
@@ -386,7 +554,9 @@ def inspect_page(url, headless=False):
             for i, el in enumerate(collected["elements"], start=1):
                 el["id"] = i
                 el["locators"] = build_locators(page, el)
-                del el["css_path"]  # internal helper, already turned into a locator
+                del el["css_path"]  # internal helpers, already turned into locators
+                el.pop("scoped_css", None)
+                el.pop("raw_text", None)
                 elements.append(el)
 
             screenshot, cut = take_screenshot(page)

@@ -90,13 +90,13 @@ def test_fragile_hidden_and_disabled_elements_are_warnings():
 
 def test_step_errors():
     case = good_case(steps=[
-        {"action": "hover", "element_id": 1, "value": ""},   # unknown action
+        {"action": "teleport", "element_id": 1, "value": ""},   # unknown action
         {"action": "press", "element_id": 1, "value": " "},  # press without a key
         {"action": "click", "element_id": None, "value": ""},  # no element
     ])
     problems = pd.validate_plan(plan(case), INSPECTION)
     messages = [p["message"] for p in problems]
-    assert any("Unknown action 'hover'" in m for m in messages)
+    assert any("Unknown action 'teleport'" in m for m in messages)
     assert any("'press' needs a value" in m for m in messages)
     assert any("No element chosen" in m for m in messages)
     assert set(levels(problems)) == {"error"}

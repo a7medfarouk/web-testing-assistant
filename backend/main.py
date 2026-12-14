@@ -73,6 +73,7 @@ class ReviseRequest(BaseModel):
 
 
 RUN_TIMEOUT_S = 120
+MAX_RUN_TIMEOUT_S = 300  # the runner's own cap (runner/executor.py MAX_TIMEOUT_S)
 
 
 def _inspect_url(url):
@@ -296,6 +297,17 @@ def _approved_cases(plan, version):
     found = db.get_version(plan["id"], "plan", version)
     content, _ = plan_design.parse_plan_content(found["content"]) if found else (None, None)
     return content
+
+
+def _run_timeout(cases, tests_by_case, selected):
+    """RUN_TIMEOUT_S, plus the approved waits beyond the default of the tests that run, so a
+    test that may wait 60 s for its result isn't stopped by the run's own limit."""
+    extra = 0
+    for case in (cases or {}).get("cases", []):
+        if selected is None or tests_by_case.get(case["id"]) in selected:
+            extra += sum(max(0, (e.get("timeout_s") or 0) - plan_design.DEFAULT_TIMEOUT_S)
+                         for e in case["expected"] if isinstance(e.get("timeout_s"), int))
+    return min(RUN_TIMEOUT_S + extra, MAX_RUN_TIMEOUT_S)
 
 
 def _code_state(plan):
@@ -624,14 +636,15 @@ def run_plan(plan_id: int, req: RunRequest):
     cls = next(n.name for n in ast.parse(page_object).body if isinstance(n, ast.ClassDef))
     case_of = {name: case_id for case_id, name in code["tests_by_case"].items()}
 
+    timeout_s = _run_timeout(_approved_cases(plan, code["plan_version"]), code["tests_by_case"], req.tests)
     run = db.create_run(plan_id, req.page_object_version, req.tests_version,
                         target=inspection["url"], selected=req.tests)
     db.start_run(run["id"])
     try:
         response = httpx.post(f"{RUNNER_URL}/run", json={
             "page_object": page_object, "module": codegen.module_name(cls), "tests": tests,
-            "target_url": inspection["url"], "selected": req.tests, "timeout_s": RUN_TIMEOUT_S,
-        }, timeout=RUN_TIMEOUT_S + 60)
+            "target_url": inspection["url"], "selected": req.tests, "timeout_s": timeout_s,
+        }, timeout=timeout_s + 60)
     except httpx.ConnectError:
         db.finish_run(run["id"], "error", error="Runner is not running (port 8001).")
         raise HTTPException(status_code=502, detail="Runner is not running (port 8001).")

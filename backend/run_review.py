@@ -26,16 +26,8 @@ def _step_text(step):
     return f"{step['action']} element #{step['element_id']}{value}"
 
 
-def _expected_key(exp):
-    needs_element, needs_value = pd.CHECKS.get(exp["check"], (True, True))
-    return (exp["check"], exp["element_id"] if needs_element else None,
-            exp["value"] if needs_value else None)
-
-
-def _expected_text(key):
-    check, element_id, value = key
-    return check + (f" on element #{element_id}" if element_id is not None else "") + (
-        f" = {value!r}" if value is not None else "")
+_expected_key = pd.expected_key
+_expected_text = pd.describe_expected
 
 
 def _change(case_id, kind, message, weakens=False):
@@ -103,9 +95,17 @@ def intent_changes(old_plan, new_plan):
             # Text checks look for the value inside the page text, so a shorter value that is
             # part of the old one matches more: looser. element_value must match exactly.
             loosened = key[0] in CONTAINS_CHECKS and new_value != old_value and new_value in old_value
+            # A longer wait accepts a slower page: looser too.
+            old_wait, new_wait = pair[4] or pd.DEFAULT_TIMEOUT_S, key[4] or pd.DEFAULT_TIMEOUT_S
+            loosened = loosened or new_wait > old_wait
+            after = f"{new_value!r}" if (pair[2], pair[3]) != (key[2], key[3]) else ""
+            if pair[3] != key[3]:
+                after = f"[{key[3]}] " + after
+            if old_wait != new_wait:
+                after += (" " if after else "") + f"waiting up to {new_wait} s"
             changes.append(_change(
                 case_id, "expected_changed",
-                f"Expected {_expected_text(pair)} → {new_value!r}" + (" (looser)" if loosened else "") + ".",
+                f"Expected {_expected_text(pair)} → {after}" + (" (looser)" if loosened else "") + ".",
                 weakens=loosened))
         for key in removed:
             changes.append(_change(case_id, "expected_removed",

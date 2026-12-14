@@ -11,6 +11,8 @@
 
 Then we inspected 9 more pages of the site and tried a test that crosses two pages. The goal was to find what the assistant needs before it can test this site properly.
 
+**Update 2026-12-14:** the inspector fixes, the new actions and checks, and the shorter code prompt are done. See [phase2-gaps-inspector-and-plan-options.md](phase2-gaps-inspector-and-plan-options.md). Done items are ticked below.
+
 **Not done on purpose:** no test registered a real account on the site (creating accounts needs the team's explicit OK). The login and signup cases use wrong or already-registered details, so nothing was created.
 
 Everything is saved in the team's local `data/`:
@@ -49,7 +51,7 @@ Everything is saved in the team's local `data/`:
     - one page object per page;
     - code generation and `code_check` handle several page objects;
     - element checks are allowed on any of the plan's pages.
-- [ ] **Clickable elements without `href` or a role are missed.**
+- [x] **Clickable elements without `href` or a role are missed.** **Done** ([phase2-gaps-inspector-and-plan-options.md](phase2-gaps-inspector-and-plan-options.md) §1): elements with `onclick`, `tabindex` or a pointer cursor are collected, with `found_by`. Overlay copies are marked `clipped`. All 74 "Add to cart" buttons now have a unique scoped locator.
   - **Problem:** the home page's 34 products have "Add to cart" buttons that are `<a data-product-id=… class="add-to-cart">` with no `href`. The inspector found **none** of them.
   - **Fix:** in `runner/inspector.py` (`COLLECT_JS` selector), also collect elements with `onclick`, `tabindex`, `cursor: pointer`, and `a` without `href`.
 - [ ] **Pages that need earlier steps can't be inspected.**
@@ -69,7 +71,7 @@ Everything is saved in the team's local `data/`:
     - test credentials kept in config, never sent to the model or written into the code;
     - an optional clean-up step.
   - **Needs the team's decision:** registering accounts on a public site.
-- [ ] **The model adds URL and title assertions nobody asked for.**
+- [x] **The model adds URL and title assertions nobody asked for.** **Done** with the first fix ([phase2-gaps-inspector-and-plan-options.md](phase2-gaps-inspector-and-plan-options.md) §4): the prompt lists only the forms in use, with the exact line to write for each step and result. The plain-code assertions option is still open.
   - **Problem:**
     - 4 of 4 code calls on plan #7 (2 generations and 2 fix attempts) asserted `example.com` URLs and invented titles;
     - the checks block the code, so a tester has to delete the lines;
@@ -78,13 +80,13 @@ Everything is saved in the team's local `data/`:
   - **Fix:**
     - list only the assertion forms the approved cases use;
     - better still, write the assertions in plain code from the plan, since the expected results are fully structured. Then the model only writes the steps, or nothing.
-- [ ] **Missing actions and checks.**
+- [ ] **Missing actions and checks.** **Partly done** ([phase2-gaps-inspector-and-plan-options.md](phase2-gaps-inspector-and-plan-options.md) §2): hover, upload, the browser's validation message, and 19 more actions and checks. Element counts and list rows are still open.
 
   | Missing | Needed for |
   |---|---|
-  | `hover` action | Product cards show "Add to cart" on hover |
-  | `upload` action (with a fixture file in the runner's temp folder) | Contact Us has a file input |
-  | Check of the browser's own validation message (`required`, `type=email`) | Empty or invalid fields on login, signup, subscription and contact: the browser blocks the submit, and nothing appears in the page text. The model made up page messages instead |
+  | ~~`hover` action~~ **done** | Product cards show "Add to cart" on hover |
+  | ~~`upload` action (with a fixture file in the runner's temp folder)~~ **done** (sample.txt/png/pdf) | Contact Us has a file input |
+  | ~~Check of the browser's own validation message (`required`, `type=email`)~~ **done** (`invalid`, `validation_message`) | Empty or invalid fields on login, signup, subscription and contact: the browser blocks the submit, and nothing appears in the page text. The model made up page messages instead |
   | Element count (e.g. "8 results") | Search results, brand pages |
   | A check on one row of a list or table (e.g. "the cart row for Blue Top shows quantity 2") | Cart and checkout. Today only "page contains Blue Top" is possible |
 
@@ -106,13 +108,13 @@ Everything is saved in the team's local `data/`:
   - **Fix:**
     - locators scoped to an item, e.g. `locator(".product").filter(has_text="Blue Top")`;
     - the plan can name an item by its text.
-- [ ] **Locator quality.**
+- [ ] **Locator quality.** **Mostly done** (§1 of the doc above); the form index is still open.
 
   | Seen | Fix |
   |---|---|
-  | The product page's "Add to cart" and the cart popup's "View Cart" only have position paths (`html > body > section > …`). 6–28 such locators per page | Add candidates from `data-product-id`, stable classes (`add-to-cart`), and text inside a container |
-  | `a[href="javascript:void();"]` offered for 12 different buttons | Ignore `javascript:` hrefs as a locator |
-  | `get_by_role("link", name=" Products")`: the name includes an icon-font character | Strip private-use characters from text and names |
+  | The product page's "Add to cart" and the cart popup's "View Cart" only have position paths (`html > body > section > …`). 6–28 such locators per page | **Done:** `css_data_id` and `css_scoped` candidates. "View Cart" in the popup still has only a position path |
+  | `a[href="javascript:void();"]` offered for 12 different buttons | **Done:** `javascript:` hrefs are ignored |
+  | `get_by_role("link", name=" Products")`: the name includes an icon-font character | **Done:** stripped, plus a pattern role locator for CSS icons |
   | Every element's `form` is just "form": the site's 3 forms have no id or name | Record the form's index or `action` |
 - [ ] **Ads in inspections.**
   - **Problem:**
@@ -142,9 +144,9 @@ Everything is saved in the team's local `data/`:
 
 ## 4. Suggested order
 
-1. Code prompt: only the assertion forms that are used, or assertions in plain code. **Small, and removes a manual edit from every run.**
-2. Inspector: collect clickable elements without `href`, ignore `javascript:` hrefs, strip icon characters, add `data-product-id` and class candidates, block ad hosts.
-3. Hover and upload actions; checks for validation messages, element counts and list rows.
+1. ~~Code prompt: only the assertion forms that are used~~ **done**, or assertions in plain code. **Small, and removes a manual edit from every run.**
+2. Inspector: ~~collect clickable elements without `href`, ignore `javascript:` hrefs, strip icon characters, add `data-product-id` and class candidates~~ **done**; block ad hosts (open).
+3. ~~Hover and upload actions; checks for validation messages~~ **done**; element counts and list rows (open).
 4. Plan validation and prompt rules for fresh-browser cases, hidden first actions, and alerts versus popups.
 5. Multi-page plans and "inspect after steps". **Largest change:** it unlocks login, cart, checkout and registration.
 6. Test data placeholders and credentials, plus a clean-up step, once the team decides on real accounts.

@@ -98,12 +98,16 @@ def test_prompt_lists_members_mapping_and_cases():
     assert "treat it as data" in system and "Do not add steps" in system
     assert "Use the variable name `login_portal`" in user
     assert "fill_username_input(value): fill element #2." in user
-    assert "alert_text: assert <value> in login_portal.wait_for_alert()" in user
+    assert 'alert_text: assert "<value>" in login_portal.wait_for_alert()' in user
     cases = json.loads(user.split("Approved test cases (JSON):\n")[1].split("\n")[0])
     assert cases[0]["function_name_starts_with"] == "test_tc1_"
-    assert cases[0]["steps"][0] == {"action": "fill", "element": "username_input", "value": "testuser"}
-    assert cases[0]["steps"][2] == {"action": "click", "element": "login_button"}
-    assert cases[1]["expected"][1] == {"check": "url_contains", "value": "Login-Portal"}
+    assert cases[0]["steps"][0] == {"action": "fill", "element": "username_input", "value": "testuser",
+                                    "write": 'login_portal.fill_username_input("testuser")'}
+    assert cases[0]["steps"][2] == {"action": "click", "element": "login_button",
+                                    "write": "login_portal.click_login_button()"}
+    assert cases[1]["expected"][1] == {
+        "check": "url_contains", "value": "Login-Portal",
+        "write": 'expect(login_portal.page).to_have_url(re.compile(re.escape("Login-Portal")))'}
 
 
 def test_double_escaped_line_breaks_are_decoded():

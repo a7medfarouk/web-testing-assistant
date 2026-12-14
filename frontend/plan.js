@@ -1,21 +1,90 @@
 // Plan tab (Phase 2, Step 2): design test cases with the model, edit them, approve (G1).
 // Uses $, el, describe and state from app.js. All page text is shown with textContent.
 
-const ACTIONS = ["fill", "click", "check", "uncheck", "select", "press"];
-const ACTION_NEEDS_VALUE = { fill: true, select: true, press: true };
+// Keep these in sync with backend/plan_design.py (ACTIONS, CHECKS, BASES, UPLOAD_FILES).
+// Step actions, grouped for the drop-down: [value, label, description].
+const ACTION_GROUPS = [
+  ["Typing", [
+    ["fill", "fill", "Replace the field's text with the value."],
+    ["type", "type key by key", "Type the value one key at a time, for fields that react to each key (autocomplete)."],
+    ["clear", "clear", "Empty the field."],
+    ["press", "press a key", "Press one key, e.g. Enter, Tab, Escape."],
+    ["select", "select option", "Choose an option of a drop-down list."],
+    ["upload", "upload a file", "Upload one of the runner's sample files."],
+  ]],
+  ["Mouse", [
+    ["click", "click", "Click the element."],
+    ["double_click", "double-click", "Double-click the element."],
+    ["hover", "hover", "Move the mouse over the element, e.g. to open a menu or show an overlay."],
+  ]],
+  ["Checkboxes", [
+    ["check", "check", "Tick a checkbox or choose a radio button."],
+    ["uncheck", "uncheck", "Untick a checkbox."],
+  ]],
+  ["Focus", [
+    ["focus", "focus", "Put the cursor in the field."],
+    ["blur", "leave field (blur)", "Take the focus away, for checks that run when you leave a field."],
+  ]],
+];
+const ACTIONS = ACTION_GROUPS.flatMap(([, items]) => items.map(([value]) => value));
+const ACTION_NEEDS_VALUE = { fill: true, type: true, select: true, press: true, upload: true };
+const UPLOAD_FILES = ["sample.txt", "sample.png", "sample.pdf"];
+
 // check: [needs element, needs value]
 const CHECKS = {
-  visible: [true, false],
-  hidden: [true, false],
-  element_text: [true, true],
-  element_value: [true, true],
-  url_contains: [false, true],
-  title_contains: [false, true],
-  page_text: [false, true],
-  alert_text: [false, true],
+  visible: [true, false], hidden: [true, false], enabled: [true, false], disabled: [true, false],
+  checked: [true, false], unchecked: [true, false], editable: [true, false], read_only: [true, false],
+  focused: [true, false], empty: [true, false],
+  element_text: [true, true], element_text_is: [true, true], element_text_absent: [true, true],
+  element_value: [true, true], attribute: [true, true], has_class: [true, true],
+  invalid: [true, false], validation_message: [true, true],
+  url_contains: [false, true], url_is: [false, true], title_contains: [false, true], title_is: [false, true],
+  page_text: [false, true], page_text_absent: [false, true], alert_text: [false, true],
 };
+// Expected-result checks, grouped for the drop-down: [value, label, description].
+const CHECK_GROUPS = [
+  ["Element state", [
+    ["visible", "is visible", "The element is shown."],
+    ["hidden", "is hidden", "The element isn't shown (or isn't there)."],
+    ["enabled", "is enabled", "The element can be used."],
+    ["disabled", "is disabled", "The element is greyed out and can't be used."],
+    ["checked", "is checked", "The checkbox is ticked, or the radio button chosen."],
+    ["unchecked", "is unchecked", "The checkbox isn't ticked."],
+    ["editable", "is editable", "You can type in the field."],
+    ["read_only", "is read-only", "You can't type in the field."],
+    ["focused", "has focus", "The cursor is in this element."],
+    ["empty", "is empty", "The field has no value (or the element no text)."],
+  ]],
+  ["Element content", [
+    ["element_text", "text contains", "The element's text contains the value."],
+    ["element_text_is", "text is exactly", "The element's whole text is the value."],
+    ["element_text_absent", "text doesn't contain", "The element's text doesn't contain the value."],
+    ["element_value", "value is", "The field's value. Empty = the field is empty."],
+    ["attribute", "attribute is", "An attribute has this value, e.g. aria-expanded = true."],
+    ["has_class", "has CSS class", "The element has this CSS class, e.g. active."],
+  ]],
+  ["Form validation (the browser's own)", [
+    ["invalid", "is rejected", "The browser rejects the field, e.g. a required field left empty or a wrong email."],
+    ["validation_message", "browser message is", "The browser's own message for the field, e.g. 'Please fill out this field.'"],
+  ]],
+  ["Page", [
+    ["url_contains", "URL contains", "The page address contains the value."],
+    ["url_is", "URL is exactly", "The page address is the value."],
+    ["title_contains", "title contains", "The page title contains the value."],
+    ["title_is", "title is exactly", "The page title is the value."],
+    ["page_text", "page shows text", "The page's text contains the value."],
+    ["page_text_absent", "page doesn't show text", "The page's text doesn't contain the value."],
+  ]],
+  ["Browser dialog", [
+    ["alert_text", "alert says", "A browser alert (not a box in the page) contains the value."],
+  ]],
+];
 const BASES = ["observed", "requirement", "assumption"];
-const VALUE_HINTS = { fill: "text to type", select: "option", press: "key, e.g. Enter" };
+const VALUE_HINTS = {
+  fill: "text to type", type: "text to type", select: "option", press: "key, e.g. Enter",
+};
+const DEFAULT_WAIT_S = 5; // backend/plan_design.py DEFAULT_TIMEOUT_S
+const MAX_WAIT_S = 60;
 
 const planUI = {
   inspectionId: null,
@@ -373,9 +442,10 @@ function stepRow(caseObj, step, index) {
   row.addEventListener("mouseenter", () => setPlanHover(step.element_id));
   row.addEventListener("mouseleave", () => setPlanHover(null));
   row.append(el("span", "row-num", String(index + 1)));
-  row.append(selectBox(ACTIONS.map((a) => [a, a]), step.action, (v) => {
+  row.append(groupedSelect(ACTION_GROUPS, step.action, (v) => {
     step.action = v;
     if (!ACTION_NEEDS_VALUE[v]) step.value = "";
+    if (v === "upload" && !UPLOAD_FILES.includes(step.value)) step.value = UPLOAD_FILES[0];
     markDirty();
     renderCases();
   }));
@@ -384,7 +454,12 @@ function stepRow(caseObj, step, index) {
     setPlanHover(step.element_id);
     markDirty();
   }, "Choose element"));
-  if (ACTION_NEEDS_VALUE[step.action]) {
+  if (step.action === "upload") {
+    const file = selectBox(UPLOAD_FILES.map((f) => [f, f]), step.value, (v) => { step.value = v; markDirty(); },
+      "Choose a sample file");
+    file.title = "The runner creates these files for every run. No file of this computer is uploaded.";
+    row.append(file);
+  } else if (ACTION_NEEDS_VALUE[step.action]) {
     row.append(textBox(step.value, VALUE_HINTS[step.action], (v) => { step.value = v; markDirty(); }));
   } else {
     row.append(el("span", "spacer"));
@@ -404,11 +479,13 @@ function expectedRow(caseObj, exp, index) {
   row.addEventListener("mouseenter", () => setPlanHover(exp.element_id));
   row.addEventListener("mouseleave", () => setPlanHover(null));
   row.append(el("span", "row-num", String(index + 1)));
-  row.append(selectBox(Object.keys(CHECKS).map((c) => [c, c]), exp.check, (v) => {
+  row.append(groupedSelect(CHECK_GROUPS, exp.check, (v) => {
     exp.check = v;
     const [needsElement, needsValue] = CHECKS[v] || [false, false];
     if (!needsElement) exp.element_id = null;
     if (!needsValue) exp.value = "";
+    if (v === "attribute") exp.attribute = exp.attribute || "";
+    else delete exp.attribute;
     markDirty();
     renderCases();
   }));
@@ -420,10 +497,20 @@ function expectedRow(caseObj, exp, index) {
         markDirty();
       }, "Choose element")
     : el("span", "spacer muted", "whole page"));
-  row.append(needsValue
-    ? textBox(exp.value, exp.check === "element_value" ? "empty = the field is empty" : "expected text",
+  const valueBox = needsValue
+    ? textBox(exp.value, VALUE_PLACEHOLDERS[exp.check] || "expected text",
         (v) => { exp.value = v; markDirty(); })
-    : el("span", "spacer"));
+    : el("span", "spacer");
+  if (exp.check === "attribute") {
+    const pair = el("span", "attribute-pair");
+    const name = textBox(exp.attribute, "attribute, e.g. href", (v) => { exp.attribute = v; markDirty(); });
+    name.className = "attribute-name";
+    pair.append(name, valueBox);
+    row.append(pair);
+  } else {
+    row.append(valueBox);
+  }
+  row.append(waitBox(exp));
   const basis = selectBox(BASES.map((b) => [b, b]), exp.basis, (v) => {
     exp.basis = v;
     exp.confirmed = false;
@@ -447,6 +534,68 @@ function expectedRow(caseObj, exp, index) {
     () => { caseObj.expected.splice(index, 1); markDirty(); renderCases(); }));
   row.append(tools);
   return row;
+}
+
+const VALUE_PLACEHOLDERS = {
+  element_value: "empty = the field is empty",
+  attribute: "value (empty = no value)",
+  has_class: "class, e.g. active",
+  validation_message: "the browser's message",
+  url_contains: "part of the address",
+  url_is: "the whole address",
+};
+
+// "wait up to [ ] s": how long the expected result may take to come true (timeout_s).
+// Empty = the default wait. Stored only when set, like the backend does.
+function waitBox(exp) {
+  const box = el("label", "wait");
+  box.title = `How long this result may take to appear. Empty = ${DEFAULT_WAIT_S} s (the default). ` +
+    `At most ${MAX_WAIT_S} s. Playwright checks again and again until it is true or the time runs out.`;
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "1";
+  input.max = String(MAX_WAIT_S);
+  input.step = "1";
+  input.placeholder = String(DEFAULT_WAIT_S);
+  input.value = exp.timeout_s ?? "";
+  input.setAttribute("aria-label", "Wait up to (seconds)");
+  input.addEventListener("input", () => {
+    const text = input.value.trim();
+    if (text === "") delete exp.timeout_s;
+    else exp.timeout_s = Number.isInteger(Number(text)) ? Number(text) : text;
+    markDirty();
+  });
+  box.append(el("span", "wait-label", "wait"), input, el("span", "wait-label", "s"));
+  return box;
+}
+
+// A drop-down with option groups; each option's description is its tooltip.
+// A value that isn't in the groups (e.g. a check the model made up) is kept and shown.
+function groupedSelect(groups, value, onChange) {
+  const select = document.createElement("select");
+  let found = false;
+  for (const [groupLabel, items] of groups) {
+    const group = document.createElement("optgroup");
+    group.label = groupLabel;
+    for (const [optValue, label, description] of items) {
+      const opt = el("option", "", label);
+      opt.value = optValue;
+      opt.title = `${optValue}: ${description}`;
+      group.append(opt);
+      found = found || optValue === value;
+    }
+    select.append(group);
+  }
+  if (!found && value) {
+    const opt = el("option", "", `${value} (unknown)`);
+    opt.value = value;
+    select.prepend(opt);
+  }
+  select.value = value || "";
+  const item = groups.flatMap(([, items]) => items).find(([v]) => v === select.value);
+  select.title = item ? `${item[0]}: ${item[2]}` : "";
+  select.addEventListener("change", () => onChange(select.value));
+  return select;
 }
 
 function moveItem(list, index, delta) {

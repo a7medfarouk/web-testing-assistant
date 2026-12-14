@@ -62,11 +62,27 @@ function locatorsCell(locators) {
   return td;
 }
 
+// Why an element that isn't a button, link or field was collected (runner/inspector.py)
+const FOUND_BY_TIPS = {
+  onclick: "Not a button or link, but it has an onclick attribute. Check that it really does something.",
+  tabindex: "Not a button or link, but it can get keyboard focus (tabindex). Check that it really does something.",
+  pointer_cursor: "Not a button or link, but the mouse pointer turns into a hand over it, so a script probably handles its click. Check that it really does something.",
+};
+
+function chipWithTip(cls, text, tip) {
+  const chip = el("span", cls, text);
+  chip.title = tip;
+  return chip;
+}
+
 function stateCell(item) {
   const td = el("td", "state");
   td.append(
     el("span", "chip" + (item.visible ? "" : " off"), item.visible ? "visible" : "hidden"),
     el("span", "chip" + (item.enabled ? "" : " off"), item.enabled ? "enabled" : "disabled"),
+    ...(item.clipped ? [chipWithTip("chip off", "inside a hidden area",
+      "It has a size, but lies outside the area that shows it, so it can't be seen yet (e.g. an overlay shown on hover). A test may need a hover first.")] : []),
+    ...(item.found_by ? [chipWithTip("chip guess", "clickable?", FOUND_BY_TIPS[item.found_by] || item.found_by)] : []),
     // kept after a repair (Step 5): the code still uses it, but the last rescan didn't find it
     ...(item.missing ? [el("span", "chip off", "not found in the last rescan")] : [])
   );

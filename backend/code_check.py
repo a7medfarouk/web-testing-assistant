@@ -16,8 +16,9 @@ import ast
 import json
 import re
 
-from backend.codegen import ACTION_CALLS, ASSERTIONS, choose_locator, module_name, test_prefix
-from backend.plan_design import CHECKS
+from backend.codegen import ACTION_CALLS, ASSERTIONS, assertion_code, choose_locator, module_name, test_prefix
+from backend.plan_design import (ACTIONS, CHECKS, DEFAULT_TIMEOUT_S, UPLOAD_FILES, describe_expected,
+                                 expected_key)
 
 ERROR, WARNING = "error", "warning"
 PAGE_OBJECT, TESTS = "page_object", "tests"
@@ -33,17 +34,18 @@ BANNED_NAMES = {"exec", "eval", "compile", "open", "__import__", "globals", "loc
 BANNED_ATTRIBUTES = {"evaluate", "evaluate_handle", "eval_on_selector", "eval_on_selector_all",
                      "add_init_script", "add_script_tag", "expose_function", "expose_binding",
                      "route", "set_content", "set_input_files", "context", "request"}
-# Playwright method in a page object method → plan action.
-PLAYWRIGHT_ACTIONS = {"fill": "fill", "click": "click", "check": "check", "uncheck": "uncheck",
-                      "select_option": "select", "press": "press"}
-# expect(...) matcher → plan check. element_text on the body is page_text (see _assertion).
-MATCHERS = {
-    "to_be_visible": "visible", "not_to_be_hidden": "visible",
-    "to_be_hidden": "hidden", "not_to_be_visible": "hidden",
-    "to_contain_text": "element_text", "to_have_text": "element_text",
-    "to_have_value": "element_value",
-    "to_have_url": "url_contains", "to_have_title": "title_contains",
-}
+# Playwright method in a page object method → plan action (codegen.ACTION_CALLS reversed).
+PLAYWRIGHT_ACTIONS = {call.split("(")[0]: action for action, (_, call) in ACTION_CALLS.items()}
+# (what expect() gets, matcher) → the checks written that way (codegen.ASSERTIONS reversed).
+MATCHERS = {}
+for _check, (_target, _matcher, _args) in ASSERTIONS.items():
+    MATCHERS.setdefault((_target, _matcher), []).append(_check)
+# Same meaning, other words: also accepted.
+for _target, _matcher, _check in (("element", "not_to_be_hidden", "visible"),
+                                  ("element", "not_to_be_visible", "hidden"),
+                                  ("element", "not_to_be_disabled", "enabled"),
+                                  ("element", "not_to_be_enabled", "disabled")):
+    MATCHERS.setdefault((_target, _matcher), []).append(_check)
 PAGE_OBJECT_IMPORTS = {"re": None, "playwright.sync_api": {"Page", "Locator", "expect"}}
 TEST_IMPORTS = {"re": None, "pytest": None, "playwright.sync_api": {"Page", "expect"}}
 SKIPPING = {"skip", "xfail", "importorskip", "fail"}
@@ -73,11 +75,11 @@ def _step_hint(po, var, step):
 
 def _assert_hint(po, var, key):
     """The assertion for an approved expected result, as the check → assertion table writes it."""
-    check, element_id, value = key
+    check, element_id, value, attribute, timeout = key
     prop = next((p for p, e in po["elements"].items() if e == element_id), None)
     if element_id is not None and prop is None:
         return None
-    return ASSERTIONS[check].format(po=var, prop=prop, value=_literal(value))
+    return assertion_code(check, var, prop, value, attribute, timeout)
 
 
 def _parse(source, file, problems):
@@ -111,7 +113,7 @@ def observed_locators(inspection):
 
 # ---------- both files ----------
 
-def _check_safety(tree, file, allowed_imports, problems, extra_module=None):
+def _check_safety(tree, file, allowed_imports, problems, extra_module=None, allowed_attributes=()):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -130,7 +132,7 @@ def _check_safety(tree, file, allowed_imports, problems, extra_module=None):
         elif isinstance(node, ast.Name) and node.id in BANNED_NAMES:
             problems.append(_problem(ERROR, file, node.lineno, f"'{node.id}' isn't allowed in tests."))
         elif isinstance(node, ast.Attribute):
-            if node.attr in BANNED_ATTRIBUTES:
+            if node.attr in BANNED_ATTRIBUTES and node.attr not in allowed_attributes:
                 problems.append(_problem(ERROR, file, node.lineno,
                                          f"'.{node.attr}' isn't allowed: it runs code or reaches "
                                          "outside the page under test."))
@@ -140,6 +142,29 @@ def _check_safety(tree, file, allowed_imports, problems, extra_module=None):
         elif isinstance(node, (ast.Global, ast.Nonlocal, ast.AsyncFunctionDef, ast.Lambda)):
             problems.append(_problem(ERROR, file, node.lineno,
                                      f"{type(node).__name__} isn't allowed in generated code."))
+
+
+def _check_uploads(tree, problems):
+    """An upload in the page object sends a method parameter (the approved value, which plan
+    validation limits to the runner's sample files) or one of those file names: never a path
+    of the machine that runs the tests."""
+    for func in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        params = {a.arg for a in func.args.args[1:]}
+        for node in ast.walk(func):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "set_input_files"):
+                continue
+            arg = node.args[0] if len(node.args) == 1 and not node.keywords else None
+            if not ((isinstance(arg, ast.Name) and arg.id in params) or _string(arg) in UPLOAD_FILES):
+                problems.append(_problem(ERROR, PAGE_OBJECT, node.lineno,
+                                         "set_input_files may only upload one of the runner's sample files "
+                                         f"({', '.join(UPLOAD_FILES)}), given as the method's parameter."))
+    for node in ast.walk(tree):  # outside any method (a class-level call) isn't allowed either
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if not isinstance(item, ast.FunctionDef) and "set_input_files" in ast.unparse(item):
+                    problems.append(_problem(ERROR, PAGE_OBJECT, item.lineno,
+                                             "set_input_files is only allowed inside an upload method."))
 
 
 # ---------- page object ----------
@@ -290,11 +315,10 @@ def _safe_choice(element):
 
 # ---------- tests ----------
 
-def _value_of(node):
-    """A literal string, or re.compile(re.escape("text")) → "text". None when not literal."""
-    if _string(node) is not None:
-        return _string(node)
-    if (isinstance(node, ast.Call) and ast.unparse(node.func) == "re.compile" and len(node.args) == 1):
+def _escaped(node):
+    """re.compile(re.escape("text")) → "text" (part of a url or title). None otherwise."""
+    if (isinstance(node, ast.Call) and ast.unparse(node.func) == "re.compile" and len(node.args) == 1
+            and not node.keywords):
         inner = node.args[0]
         if (isinstance(inner, ast.Call) and ast.unparse(inner.func) == "re.escape"
                 and len(inner.args) == 1):
@@ -310,7 +334,7 @@ class _TestReader:
         self.variables = set()
         self.opened_at = None
         self.steps = []        # (method, action, element id, value, line)
-        self.assertions = []   # (check, element id or None, value or None, line)
+        self.assertions = []   # (plan_design.expected_key form, line)
         self.read()
 
     def _var_member(self, node):
@@ -369,28 +393,33 @@ class _TestReader:
         if (isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Call)
                 and isinstance(node.func.value.func, ast.Name) and node.func.value.func.id == "expect"):
             matcher = node.func.attr
-            inner = node.func.value.args
-            target = self._target(inner[0]) if len(inner) == 1 else None
-            check = MATCHERS.get(matcher)
-            if target is None or check is None:
+            inner = node.func.value
+            target = self._target(inner.args[0]) if len(inner.args) == 1 and not inner.keywords else None
+            checks = MATCHERS.get((target[0], matcher), []) if target else []
+            if not checks:
                 self.problems.append(_problem(ERROR, TESTS, node.lineno,
                                               f"Assertion '{ast.unparse(node)}' doesn't match any kind "
                                               "of expected result, so it can't be checked against the plan. "
                                               "Remove it.",
                                               self.case_id))
                 return
-            element_id = target[1] if target[0] == "element" else None
-            if check == "element_text" and target[0] == "body":
-                check = "page_text"
-            elif target[0] == "page" and check not in ("url_contains", "title_contains"):
-                check = None
-            elif target[0] != "page" and check in ("url_contains", "title_contains"):
-                check = None
-            if check is None:
+            check, read = next(((c, r) for c in checks for r in [_read_args(c, node.args)] if r is not None),
+                               (checks[0], None))
+            if read is None:
+                example = assertion_code(check, "<po>", "<element>", "<value>", "<attribute>")
+                self.problems.append(_problem(ERROR, TESTS, node.lineno,
+                                              f"Assertion '{ast.unparse(node)}' must be written like "
+                                              f"{example}, with the approved value as a plain string.",
+                                              self.case_id))
                 return
-            needs_value = CHECKS[check][1]
-            value = _value_of(node.args[0]) if needs_value and len(node.args) >= 1 else None
-            self.assertions.append((check, element_id, value, node.lineno))
+            timeout, other = _read_wait(node.keywords, "timeout")
+            if other:
+                self.problems.append(_problem(ERROR, TESTS, node.lineno,
+                                              f"'{other}=' changes what the assertion accepts. Only timeout= "
+                                              "is allowed, with the approved wait.", self.case_id))
+            value, attribute = read
+            element_id = target[1] if target[0] == "element" else None
+            self.assertions.append(((check, element_id, value, attribute, timeout), node.lineno))
 
     def _assert(self, node):
         # assert "text" in x.wait_for_alert()   /   assert x.wait_for_alert() == "text"
@@ -398,17 +427,71 @@ class _TestReader:
         if isinstance(test, ast.Compare) and len(test.ops) == 1:
             left, op, right = test.left, test.ops[0], test.comparators[0]
             alert = lambda n: (isinstance(n, ast.Call) and self._var_member(n.func) == "wait_for_alert")
-            if isinstance(op, ast.In) and alert(right) and _string(left) is not None:
-                self.assertions.append(("alert_text", None, _string(left), node.lineno))
+            value, call = None, None
+            if isinstance(op, ast.In) and alert(right):
+                value, call = _string(left), right
+            elif isinstance(op, ast.Eq) and (alert(left) or alert(right)):
+                value, call = (_string(right), left) if alert(left) else (_string(left), right)
+            if value is not None:
+                keywords = list(call.keywords)
+                if len(call.args) == 1:  # wait_for_alert(15000)
+                    keywords.append(ast.keyword(arg="timeout_ms", value=call.args[0]))
+                timeout, other = _read_wait(keywords, "timeout_ms")
+                if other or len(call.args) > 1:
+                    self.problems.append(_problem(ERROR, TESTS, node.lineno,
+                                                  "wait_for_alert() only takes timeout_ms, with the approved "
+                                                  "wait.", self.case_id))
+                self.assertions.append((("alert_text", None, value, None, timeout), node.lineno))
                 return
-            if isinstance(op, ast.Eq) and (alert(left) or alert(right)):
-                value = _string(right) if alert(left) else _string(left)
-                if value is not None:
-                    self.assertions.append(("alert_text", None, value, node.lineno))
-                    return
         self.problems.append(_problem(ERROR, TESTS, node.lineno,
                                       f"'assert {ast.unparse(test)}' doesn't match any kind of expected "
                                       "result, so it can't be checked against the plan. Remove it.", self.case_id))
+
+
+# An exact check asserts at least what its "contains" form asserts, with the same value.
+STRONGER = {"element_text": "element_text_is", "url_contains": "url_is", "title_contains": "title_is"}
+
+
+def _stronger(written, approved):
+    return STRONGER.get(approved[0]) == written[0] and written[1:] == approved[1:]
+
+
+def _read_args(check, args):
+    """(value, attribute) when the arguments are written as codegen.ASSERTIONS says for this
+    check, else None. Values must be plain strings: a pattern or a variable could match more."""
+    spec = ASSERTIONS[check][2]
+    if len(args) != len(spec):
+        return None
+    value = attribute = None
+    for node, kind in zip(args, spec):
+        if kind == "value":
+            value = _string(node)
+            if value is None:
+                return None
+        elif kind == "contains":
+            value = _escaped(node)
+            if value is None:
+                return None
+        elif kind == "attribute":
+            attribute = _string(node)
+            if attribute is None:
+                return None
+        elif _string(node) != kind:
+            return None
+    return value, attribute
+
+
+def _read_wait(keywords, name):
+    """(wait in seconds or None, the first other keyword or None). A wait equal to the
+    runner's default counts as none, like an expected result without timeout_s."""
+    timeout, other = None, None
+    for k in keywords:
+        ms = k.value.value if isinstance(k.value, ast.Constant) else None
+        if k.arg == name and isinstance(ms, int) and not isinstance(ms, bool) and ms > 0:
+            timeout = ms // 1000 if ms % 1000 == 0 else ms / 1000
+        else:
+            other = other or (k.arg or "**")
+    return (None if timeout == DEFAULT_TIMEOUT_S else timeout), other
 
 
 def _check_test_rules(tree, po, problems):
@@ -461,11 +544,6 @@ def _check_test_rules(tree, po, problems):
                                          "for url and title checks."))
 
 
-def _describe(check, element_id, value):
-    where = f" on element #{element_id}" if element_id is not None else ""
-    return f"{check}{where}" + (f" = {value!r}" if value is not None else "")
-
-
 def check_intent(tree, po, plan, problems):
     """One test per approved case, its steps in order with the approved values, every expected
     result asserted with its approved value. Returns {case id: test function name}."""
@@ -502,10 +580,9 @@ def check_intent(tree, po, plan, problems):
         var = sorted(reader.variables)[0]
 
         # Steps: the same actions on the same elements with the same values, in order.
-        approved = [(s["action"], s["element_id"],
-                     s["value"] if s["action"] in ("fill", "select", "press") else None)
+        approved = [(s["action"], s["element_id"], s["value"] if ACTIONS.get(s["action"]) else None)
                     for s in case["steps"]]
-        actual = [(a, e, v if a in ("fill", "select", "press") else None) for _, a, e, v, _ in reader.steps]
+        actual = [(a, e, v if ACTIONS.get(a) else None) for _, a, e, v, _ in reader.steps]
         for i in range(max(len(approved), len(actual))):
             want = approved[i] if i < len(approved) else None
             got = actual[i] if i < len(actual) else None
@@ -524,27 +601,25 @@ def check_intent(tree, po, plan, problems):
                                          f"Step {i + 1} should be {_step(want)}, but the test does {_step(got)}.",
                                          cid, _step_hint(po, var, want)))
 
-        # Expected results: each approved one asserted with its approved value.
+        # Expected results: each approved one asserted with its approved value (and wait).
         remaining = list(reader.assertions)
         last_step = reader.steps[-1][4] if reader.steps else 0
         for n, e in enumerate(case["expected"], start=1):
-            needs_element, needs_value = CHECKS[e["check"]]
-            key = (e["check"], e["element_id"] if needs_element else None,
-                   e["value"] if needs_value else None)
-            hit = next((a for a in remaining if a[:3] == key), None)
+            key = expected_key(e)
+            hit = next((a for a in remaining if a[0] == key), None) or next(
+                (a for a in remaining if _stronger(a[0], key)), None)
             if hit is None:
                 problems.append(_problem(ERROR, TESTS, func.lineno,
-                                         f"Expected result {n} ({_describe(*key)}) is not asserted with "
-                                         "its approved value.", cid, _assert_hint(po, var, key)))
+                                         f"Expected result {n} ({describe_expected(key)}) is not asserted "
+                                         "with its approved value.", cid, _assert_hint(po, var, key)))
                 continue
             remaining.remove(hit)
-            if hit[3] < last_step:
-                problems.append(_problem(WARNING, TESTS, hit[3],
+            if hit[1] < last_step:
+                problems.append(_problem(WARNING, TESTS, hit[1],
                                          f"Expected result {n} is checked before the last step.", cid))
-        for check, element_id, value, line in remaining:
+        for key, line in remaining:
             problems.append(_problem(ERROR, TESTS, line,
-                                     f"Assertion {_describe(check, element_id, value)} isn't in the approved "
-                                     "case.", cid))
+                                     f"Assertion {describe_expected(key)} isn't in the approved case.", cid))
 
     for f in functions:
         if f.name not in matched:
@@ -574,7 +649,9 @@ def check_code(page_object, tests, plan, inspection):
     po_tree = _parse(page_object, PAGE_OBJECT, problems)
     po = None
     if po_tree is not None:
-        _check_safety(po_tree, PAGE_OBJECT, PAGE_OBJECT_IMPORTS, problems)
+        _check_safety(po_tree, PAGE_OBJECT, PAGE_OBJECT_IMPORTS, problems,
+                      allowed_attributes={"set_input_files"})
+        _check_uploads(po_tree, problems)
         po = read_page_object(po_tree, inspection, problems)
         if po is not None:
             for case in plan["cases"]:

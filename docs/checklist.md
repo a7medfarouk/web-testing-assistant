@@ -2,7 +2,7 @@
 
 Progress against the course brief (Phase 1 and Phase 2), so anyone on the team can see what is done and where to pick up. Update it at the end of every step.
 
-**Last updated:** 2026-12-13, after Phase 2 Step 6 (versioning and visibility).
+**Last updated:** 2026-12-14, after the gap fixes (script-driven buttons, more actions and checks, waits).
 
 ## Where to pick up
 
@@ -10,7 +10,7 @@ Progress against the course brief (Phase 1 and Phase 2), so anyone on the team c
 
 Before starting Step 7:
 
-1. Run `uv sync` and `uv run pytest`. It should end with **274 passed**. 7 tests start headless Chromium (6 on a local page, 1 on the practice site); they skip if Playwright's Chromium isn't installed (`uv run playwright install chromium`).
+1. Run `uv sync` and `uv run pytest`. It should end with **328 passed**. 13 tests start headless Chromium (on local pages and the practice site). They skip, rather than fail, when Chromium can't start, e.g. when Playwright wants a newer build than the one installed (`uv run playwright install chromium`).
 2. **Restart the backend** after pulling Step 6: it creates the new `model_cache` table on start, and the session averages count from the start.
 3. Step 6 was checked live on a copy of the team data ([phase2-step6-versioning.md §9](phase2-step6-versioning.md#9-tests)):
    - plan and page object History, diff and restore, including the Step 5 repair diff;
@@ -22,7 +22,17 @@ Before starting Step 7:
    - every `model_calls.jsonl` line has `session` and `reused`; code calls have `tests_version`;
    - **frontend scripts share one global scope:** a top-level name must be unique across `frontend/*.js`. `tests/test_frontend.py` checks this; a clash broke the Run tab after Step 6 was built. The frontend is now served with `Cache-Control: no-cache`, but do one hard reload (Cmd+Shift+R) after pulling Step 6.
 5. **Gaps on a real site:** a full run on automationexercise.com (2026-12-14) found what the assistant still needs for multi-page flows, hidden or href-less buttons, hover and upload actions, validation-message checks, test accounts and invented URL/title assertions: [automationexercise-gaps.md](automationexercise-gaps.md). Decide which of its P1 items go before the demo.
-6. **Open:** the Docker images weren't rebuilt and tried after Steps 4–6. The runner image needs `pytest-playwright`, and there is a `practice` service (`docker compose config` passes). Do this before the submission (Step 8) at the latest.
+6. **Gap fixes (2026-12-14)**, see [phase2-gaps-inspector-and-plan-options.md](phase2-gaps-inspector-and-plan-options.md):
+   - **What changed:**
+     - the inspector finds buttons with no `href` or role (onclick, tabindex, pointer cursor) and marks hover-only copies as "inside a hidden area";
+     - 13 actions (hover, upload, double-click, type, clear, focus, blur, …) and 25 checks (enabled, disabled, attribute, has class, browser validation message, exact URL and title, …);
+     - "wait up to N s" on each expected result;
+     - the code prompt lists only the forms in use.
+   - **Worth knowing:**
+     - a rescan of an older inspection lists the newly found clickable elements as **new**;
+     - `to_have_text` now means "text is exactly";
+     - an assertion keyword other than `timeout=` is an error.
+7. **Open:** the Docker images weren't rebuilt and tried after Steps 4–6. The runner image needs `pytest-playwright`, and there is a `practice` service (`docker compose config` passes). Do this before the submission (Step 8) at the latest.
 
 How we work on each step: write the plan → get approval → build → document it in `docs/phase2-stepN-*.md` → run the tests and a live check → update this checklist.
 
@@ -38,7 +48,7 @@ How we work on each step: write the plan → get approval → build → document
 - [x] Page content treated as data, not instructions — **done** (`textContent` in the UI, rule in every prompt)
 - [x] Provider token counts used (from Ollama), not estimates — **done**
 - [x] *Brief check:* missing token counts are labelled — **done** (Step 6: "not reported by Ollama" everywhere instead of "null"; nothing is estimated, and the live progress count is labelled as approximate)
-- [ ] *Brief check:* **workflows across pages.** A plan is tied to one inspection, which is one page: the page object's `URL` must equal that page, and element checks may only use that page's elements. After an action that opens another page (e.g. login → dashboard), only `url_contains`, `title_contains`, `page_text` and `alert_text` can check the new page. Decide whether that is enough for the evaluation site, or whether a plan needs several inspections or page objects (decide before Step 4)
+- [ ] *Brief check:* **workflows across pages.** A plan is tied to one inspection, which is one page: the page object's `URL` must equal that page, and element checks may only use that page's elements. After an action that opens another page (e.g. login → dashboard), only the page checks (URL, title, page text) and `alert_text` can check the new page. Decide whether that is enough for the evaluation site, or whether a plan needs several inspections or page objects (decide before Step 4)
 - [x] Assistant asks for clarification when the evidence is insufficient — **done** (Step 2: questions in the plan, answered or dismissed before approval)
 - [x] Explicit approval before running tests (G2) and before applying maintenance changes (G3) — **done** (G1 Step 2, G2 Step 4, G3 Step 5)
 - [x] Runner limited to the approved target URL, with controlled filesystem access and no free host commands — **done** (Step 4: page loads only to the target host, fresh temporary folder, minimal environment, `python -I`, timeout, code checks; local runs have no container wall, see Step 4 §11)
@@ -65,7 +75,7 @@ Since Phase 1:
 **Collaborative test design (4)** — Step 2, **done**
 
 - [x] Suggest test cases grounded in the inspected elements and the tester's requirements — **done**
-- [x] Each case has actions and meaningful expected results — **done** (fixed actions and checks, each check maps to a Playwright `expect`)
+- [x] Each case has actions and meaningful expected results — **done** (fixed actions and checks, each check maps to a Playwright `expect`; since the gap fixes 13 actions, 25 checks and a wait per expected result)
 - [x] Observations kept separate from assumed business rules; the assistant asks when expected behaviour is unclear — **done** (`basis`: observed / requirement / assumption; questions; assumed rules must be confirmed)
 - [x] Tester can edit, add and delete cases — **done** (structured editor)
 - [x] Explicit approval of the test plan (G1) — **done** (only the newest valid version; any edit goes back to draft)
@@ -134,6 +144,7 @@ Since Phase 1:
 | 4 | Execution and review (G2), runner isolation | **Done** | [phase2-step4-execution.md](phase2-step4-execution.md) |
 | 5 | Maintenance: rescan, compare, repairs (G3), practice site | **Done** | [phase2-step5-maintenance.md](phase2-step5-maintenance.md) |
 | 6 | Versioning UI (history, diff, restore), timing averages, model-call cache | **Done** | [phase2-step6-versioning.md](phase2-step6-versioning.md) |
+| — | Gap fixes from the automationexercise.com run: script-driven buttons, 13 actions, 25 checks, waits | **Done** | [phase2-gaps-inspector-and-plan-options.md](phase2-gaps-inspector-and-plan-options.md) |
 | 7 | Rehearse the demo on the practice site (site built in Step 5) | **Next** | — |
 | 8 | Docs, exports and submission | To do | — |
 

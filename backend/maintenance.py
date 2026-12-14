@@ -355,6 +355,11 @@ def repair_page_object(source, props, repairs):
             break
         else:
             raise ValueError(f"The page object has no locator line for {prop}.")
+    # a repaired locator may match its name with a pattern (icon characters in the name)
+    if any("re.compile(" in c["new"] for c in changes) and "import re" not in lines:
+        at = next((i for i, line in enumerate(lines) if line.startswith("from playwright")), None)
+        if at is not None:
+            lines[at:at] = ["import re", ""]
     return "\n".join(lines), changes
 
 

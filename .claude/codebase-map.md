@@ -38,7 +38,7 @@ uv run playwright install chromium
 uv run uvicorn runner.server:app --port 8001   # NO --reload on Windows
 uv run uvicorn backend.main:app --port 8000
 uv run uvicorn practice.server:app --port 8002 # optional: the practice site
-uv run pytest                                  # expected: 253 passed (2026-12-13, Step 5)
+uv run pytest                                  # expected: 328 passed (2026-12-14, gap fixes; 13 skip without a working Chromium)
 ```
 Docker: `docker compose up --build` (services: ollama, ollama-pull, ollama-warmup,
 runner [headless, shm 1gb], backend [mounts ./data], practice [backend image, port 8002]).
@@ -143,12 +143,24 @@ Plan JSON (stored as text in `artifact_versions.content`, kind `plan`):
  "clarifications": [{"question": "", "answer": "", "dismissed": false}],
  "cases": [{"id": "TC1", "title": "",
    "steps":    [{"action": "fill", "element_id": 2, "value": "x"}],
-   "expected": [{"check": "alert_text", "element_id": null, "value": "", "basis": "requirement", "confirmed": false}],
+   "expected": [{"check": "alert_text", "element_id": null, "value": "", "basis": "requirement", "confirmed": false,
+                 "attribute": "only for check attribute", "timeout_s": 10}],
    "assumptions": [{"text": "", "confirmed": false}]}]}
 ```
-- `ACTIONS` {fill*, click, check, uncheck, select*, press*} (* needs value).
-- `CHECKS` {name: (needs_element, needs_value)}: visible, hidden, element_text,
-  element_value, url_contains, title_contains, page_text, alert_text.
+- `ACTIONS` {name: needs_value}: fill*, type*, clear, click, double_click, hover, check, uncheck,
+  select*, press*, focus, blur, upload* (value ∈ `UPLOAD_FILES` sample.txt/png/pdf, written by the runner).
+- `CHECKS` {name: (needs_element, needs_value)}, 25: state (visible, hidden, enabled, disabled,
+  checked, unchecked, editable, read_only, focused, empty), content (element_text = contains,
+  element_text_is, element_text_absent, element_value, attribute [+ `attribute` name], has_class),
+  browser validation (invalid, validation_message), page (url_contains, url_is, title_contains,
+  title_is, page_text, page_text_absent), alert_text. `EMPTY_VALUE_OK` = element_value, attribute.
+- `timeout_s` per expected result ("wait up to"): int 1..`MAX_TIMEOUT_S` 60, default
+  `DEFAULT_TIMEOUT_S` 5 (= the runner's `expect` timeout; stored only when set). Warning when a
+  case's waits sum above `MAX_CASE_WAIT_S` 60.
+- `expected_key(exp)` → (check, element, value, attribute, timeout|None if default) and
+  `describe_expected(key)`: shared by codegen, code_check and run_review.
+- Element fit (`_kind`, `FITS`): upload on a non-file input = error; other mismatches (fill on a
+  checkbox…) = warnings. A `clipped` element gets "inside a hidden area… reveal it first".
 - `BASES` observed / requirement / assumption. `MAX_CASES = 6`. `MODEL_OPTIONS` num_ctx 8192.
 - Problem levels: `error` (blocks), `confirm` (tester must answer/confirm/dismiss; blocks),
   `warning` (doesn't block). Problem = `{level, case, where, message}`.
@@ -177,7 +189,13 @@ Plan JSON (stored as text in `artifact_versions.content`, kind `plan`):
 - Naming: `class_name` (last part of title → `LoginPortalPage`), `module_name`
   (`login_portal_page`), `property_name` (`username_input`, `login_button`…),
   `variable_name` (`login_portal`, fallback `po`), `test_prefix("TC1") = "test_tc1"`.
-- `ASSERTIONS`: check → Playwright `expect` template (alert_text → `assert v in po.wait_for_alert()`).
+- `ASSERTIONS`: check → (target element|body|page, matcher, args); `assertion_code(check, var, prop,
+  value, attribute, timeout_s)` writes the line, adding `timeout=<ms>` (alert_text →
+  `assert v in po.wait_for_alert(timeout_ms=...)`). `ACTION_CALLS`: action → Playwright call
+  (type → `press_sequentially`, double_click → `dblclick`, upload → `set_input_files`).
+- The prompt (`build_messages`) lists only the actions and checks the approved cases use, and each
+  step/result carries `write`: the exact line to write. A page object whose locators use
+  `re.compile(` gets `import re`.
 - Tests: model returns `{"tests":[{"case_id","code"}]}`; `tests_header()` fixes the
   imports (`re`, `expect`, the page object) so the model can't add imports;
   `clean_function` (strips fences, decodes double-escaped `\n`, moves a statement off the `def`
@@ -209,7 +227,11 @@ locators[...], tests_by_case{case_id: func}, ready}`. Problem = `{level, file
    reversed / removed = error), **extra assertions = error** (since Step 5; also assertions that
    match no check), assertion before last step = warning. Intent errors carry `hint`, the exact
    line to write; `codegen.fix_message` passes it to the fix attempt.
-   `MATCHERS` maps expect matchers back to plan checks (`not_to_be_hidden` ≡ visible, etc.).
+   `MATCHERS[(target, matcher)]` → candidate checks (`not_to_be_hidden` ≡ visible, etc.); args must
+   match the check's spec exactly, and the only keyword allowed is `timeout=` (others, e.g.
+   `ignore_case`, are errors: they loosen the assertion). `STRONGER`: element_text_is, url_is and
+   title_is also satisfy their "contains" check. `set_input_files` only inside page object methods
+   (`_check_uploads`).
 
 ### `backend/main.py` — API
 | Method/path | What |
@@ -232,7 +254,7 @@ locators[...], tests_by_case{case_id: func}, ready}`. Problem = `{level, file
 | `POST /api/plans/{id}/versions/{kind}/{v}/restore` | restore as new version |
 | `GET /api/inspections` | Recent inspections, newest plan status; rescans carry `rescan_of` |
 | `GET /api/inspections/{id}?current=true` | the plan's **current** inspection (after a repair: the renumbered rescan, `screenshot_id`) |
-| `POST /api/plans/{id}/runs` `{page_object_version, tests_version, tests?}` | **G2**: newest + ready + not stale, then runner `/run`; saves results, screenshots, videos |
+| `POST /api/plans/{id}/runs` `{page_object_version, tests_version, tests?}` | **G2**: newest + ready + not stale, then runner `/run` (time limit `_run_timeout`: 120 s + approved waits beyond 5 s, max 300); saves results, screenshots, videos |
 | `GET /api/plans/{id}/runs`, `GET /api/runs/{id}`, `GET /api/runs/{id}/files/{name}` | run history, one run, png/webm |
 | `POST /api/runs/{id}/results/{test}/review` `{note}` | mark a real failure |
 | `POST /api/runs/{id}/results/{test}/revise` `{feedback}` | model revises the case → new plan draft (`run_review`) |
@@ -257,7 +279,7 @@ Model-call log records: `purpose` ∈ (none for Phase 1, `plan_design`, `plan_re
 
 ### `backend/run_review.py` — Step 4: intent changes and revisions
 `intent_changes(old_plan, new_plan)` (cases/steps/expected removed, added, changed;
-`weakens` for removals and looser text values). `revise_case(...)` asks the model to revise
+`weakens` for removals, looser text values and longer waits). `revise_case(...)` asks the model to revise
 one case from feedback + failure output; `ground_case` re-labels bases (observed only if the
 run output shows it, requirement only if the feedback says it).
 
@@ -273,22 +295,29 @@ maps to its base), `browser_time(...)` (scan, run and test averages), `report(id
 (`MATCH_MIN` 0.35, `CONFIDENT` 0.6, `MARGIN` 0.1), candidates (score, evidence, locator,
 `located` = the old locator finds it), new elements; `resolve(comparison, choices)`;
 `id_map`, `renumber(new, ids, kept)`; `repair_page_object(source, props, repairs)` changes only
-locator + comment lines; `text_warnings`; `used_elements(plan)`.
+locator + comment lines (plus `import re` when a repaired locator needs it); `text_warnings`; `used_elements(plan)`.
 
 ## 6. Runner (`runner/inspector.py`, `runner/executor.py`)
 
 `inspect_page(url, headless=False)`: validates http(s) → Chromium → `goto(load)` +
 best-effort `networkidle` (5 s) → `COLLECT_JS` (reads page, walks open shadow roots,
-skips `type=hidden`, max 300 elements, text cut at 80 chars) → per element
+skips `type=hidden`, max 300 elements, text cut at 80 chars; also collects elements with
+`onclick`, `tabindex`≥0 or a pointer cursor its parent lacks (`found_by`), unless they hold a
+control or sit inside a collected element; icon-font characters U+E000–F8FF stripped) → per element
 `build_locators` → full-page screenshot (cut at 6000 px, base64).
 
 Element: `id` (1..n **per scan only**; rescans renumber), `tag, text, label,
-attributes{wanted subset}, visible, enabled, form, box{x,y,w,h}|null, checked?,
-options?, in_shadow_dom?, locators[]`.
+attributes{wanted subset + up to 3 data-*id}, visible, enabled, form, box{x,y,w,h}|null, checked?,
+options?, in_shadow_dom?, found_by? (onclick|tabindex|pointer_cursor), clipped? (lies outside an
+ancestor with overflow not visible, e.g. a hover overlay), locators[]`. `guess_role`: `<a>`
+without href has no role.
 Locator: `{strategy, code, match_count, unique, stable}`; `code` is the Python call after
 `page.` (e.g. `get_by_role("button", name="Login", exact=True)`). Strategy order:
-test_id, role, label, placeholder, text (no-role only), css_id, css_data_test/cy/qa,
-css_name, css_href; `css_path` (stable=false) only if nothing is unique. Zero-match
+test_id, role (exact; with icons also the raw text, and a `re.compile("^\\W*name$")` fallback when
+the exact name matches nothing), label, placeholder, text (no-role only), css_id,
+css_data_test/cy/qa, css_data_id (`a[data-product-id="1"]`), css_name, css_href (not `javascript:`),
+css_scoped (tag + meaningful classes, under up to two ancestor classes); `css_path`
+(stable=false) only if nothing is unique. Zero-match
 candidates are dropped.
 Result keys: `about_locators, url (final), requested_url, title, scanned_at,
 http_status, browser, scan_seconds, element_count, truncated, warnings[], elements[],
@@ -299,6 +328,8 @@ Stale note: the module docstring still shows a `"#login-form"` scope argument; s
 temp folder, runner-owned `conftest.py` (blocks page loads to other hosts, timeouts),
 `python -I -m pytest --browser chromium --screenshot on --video on`, minimal env, process-group
 timeout, JUnit parsing → `{results, duration_s, error, blocked, exit_code, output, target}`.
+Writes `SAMPLE_FILES` (sample.txt/png/pdf) into the run folder for upload steps; the conftest's
+`expect` timeout (5 s) equals `plan_design.DEFAULT_TIMEOUT_S`.
 
 ## 7. Frontend (`frontend/`, no build step)
 
@@ -310,7 +341,8 @@ replaces the first (history.js's `renderHistory` once replaced run.js's and brok
   shared model-progress helpers `withModelProgress(request(callId), show(text))`,
   `progressText`, `setWorking(node, on)` (animated `.working` bar; status setters must use
   `classList.toggle("error")`, not `className =`, or the bar disappears);
-  findings table, filter, selection, annotated screenshot (boxes, hover/click sync),
+  findings table (state chips incl. "inside a hidden area" for `clipped` and "clickable?" for
+  `found_by`, tooltips in `FOUND_BY_TIPS`), filter, selection, annotated screenshot (boxes, hover/click sync),
   testing goal `#goal` (in the "Ask the model" card since 2026-12-13, not the Inspect form:
   the scan never used it; it feeds /api/summarize and pre-fills an empty `#plan-goal` in
   `openPlan`, even when Plan was opened first),
@@ -325,7 +357,9 @@ replaces the first (history.js's `renderHistory` once replaced run.js's and brok
 - `plan.js`: Plan stage. `api(url, options)` fetch helper, `planUI{inspectionId, plan,
   version, draft, dirty}`, `openPlan/loadPlan/ensurePlan/design(refine)/savePlan/approvePlan`,
   `discardChanges` (back to newest saved version), Confirm/Undo on assumptions,
-  structured case editor, questions, problems, preview boxes. Step 6: `design(refine,
+  structured case editor (`groupedSelect` drop-downs from `ACTION_GROUPS`/`CHECK_GROUPS`, a
+  `waitBox` per expected result, an attribute name + value pair, a sample-file drop-down for upload),
+  questions, problems, preview boxes. Step 6: `design(refine,
   again)` (again = `planUI.lastRequest`, resent with `fresh=true`), `renderPlanUsage()`
   (fresh/reused, or stored from the log by plan + version), `togglePlanHistory()`. `api()` merges
   `options.headers` over the JSON content type. Duplicates
@@ -364,7 +398,12 @@ hover orange (#d9480f), "ok/confirmed" green.
   practice site; one test scans it with a real browser), `test_versioning.py` (Step 6:
   cache, usage, history; imports helpers from `test_api`).
 - `conftest.py` also patches `model_client._ask_digest` (no Ollama call for the cache key).
-- `test_frontend.py`: unique top-level names across `frontend/*.js`, every script loaded, `no-cache` headers.
+- `test_frontend.py`: unique top-level names across `frontend/*.js`, every script loaded, `no-cache`
+  headers, and plan.js's ACTION_GROUPS/CHECKS/BASES/UPLOAD_FILES/wait limits equal `plan_design`'s.
+- `test_plan_options.py` (gap fixes): every action and check through validation, codegen and
+  code_check; waits; upload safety; a real run on a local page. `test_inspector.py`: local shop page
+  with href-less and hover-only buttons. `chromium_check.chromium_launches()`: browser tests skip
+  unless Chromium really starts.
 - `uv run` fails on this Windows machine because `.venv` is a Linux venv (from WSL/Docker)
   it can't delete. Don't delete it; run tests with
   `UV_PROJECT_ENVIRONMENT=<scratchpad>/venv uv run --frozen pytest`.

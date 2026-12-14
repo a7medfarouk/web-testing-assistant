@@ -32,7 +32,7 @@ autonomy earn nothing extra.** Expect a code discussion at both submissions.
 | Requirement | Status | Where |
 |---|---|---|
 | Component diagram + data flow (UI, model, storage, isolated runner); approval points, validation, later use of the inspection | ✅ | `architecture.md`, `web_assistant_architecture.png`. Title still says "Phase 1": it must describe the updated design by the final submission |
-| URL in, **visible** browser, interactive elements, labels/attributes, candidate locators, structured findings linked to the page | ✅ | `runner/inspector.py`; `app.js` table + annotated screenshot + page link |
+| URL in, **visible** browser, interactive elements, labels/attributes, candidate locators, structured findings linked to the page | ✅ | `runner/inspector.py`; `app.js` table + annotated screenshot + page link. Since 2026-12-14 it also finds script-driven buttons with no href or role (`found_by`), and marks hover-only copies as `clipped` |
 | Tester sets a goal and selects elements or refines scope | ✅ | Goal + element selection (the scope feature was removed; selection alone satisfies the "or") |
 | One meaningful model call on inspection data; model/version, hardware, tokens, time | ✅ | `/api/summarize`; `model_calls.jsonl` (model, digest, tokens, time). Hardware is documented in `architecture.md` but not stored per call |
 | Submit: design doc, code, setup, model config, no secrets, demo, sample inspection, usage evidence | ✅ | `.env` gitignored |
@@ -43,7 +43,7 @@ autonomy earn nothing extra.** Expect a code discussion at both submissions.
 | Requirement | Status | Where |
 |---|---|---|
 | Cases based on inspected elements **and** the tester's requirements | ✅ | `plan_design.build_messages`, `validate_plan` (element must exist and have a unique locator) |
-| Actions and meaningful expected results | ✅ | `ACTIONS`, `CHECKS` → Playwright `expect` |
+| Actions and meaningful expected results | ✅ | `ACTIONS` (13), `CHECKS` (25) → Playwright `expect`, plus a wait per expected result (`timeout_s`). See `docs/phase2-gaps-inspector-and-plan-options.md` |
 | Editing, clarification, explicit approval of the plan | ✅ | `plan.js` editor; questions; `POST /approve` (G1) |
 
 ### Test implementation (4) — Step 3 ✅
@@ -124,8 +124,8 @@ and videos). Open: G-1, G-7, G-8.
 - **G-1 Multi-page workflows (⚠ evaluation risk).** A plan is tied to one inspection,
   meaning one page. `code_check` requires the page object `URL` to equal that page, and
   element checks may only use elements from that inspection. A flow like "login, then
-  the dashboard shows X" can only check the second page with `url_contains`,
-  `title_contains`, `page_text` or `alert_text`. The brief says the site has "a limited
+  the dashboard shows X" can only check the second page with the page checks
+  (URL, title, page text) or `alert_text`. The brief says the site has "a limited
   set of pages and workflows". Decide whether that's enough, or whether a plan needs
   several inspections or page objects.
 - **G-2 Missing token counts.** *(Resolved in Step 6: `tokenText()` in `app.js`.)* Ollama leaves out `prompt_eval_count` when the prompt
